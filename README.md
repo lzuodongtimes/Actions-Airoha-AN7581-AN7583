@@ -35,19 +35,18 @@
 
 - 最新产物 tag：**`ponwrt-all-v71`**
 - 构建：稳定可用，定位为常用主线（无硬件卸载需求时用它）。
-- 桥接硬件卸载：本仓库不提供；需要卸载及验证口径看 `lzuodongtimes/Notes` 的 `hw-offload/`。
+- 桥接硬件卸载：本仓库不提供；需要卸载及验证口径看 `lzuodongtimes/Notes` 的 `hardware-offload/`。
 
 ## 维护约定
 
 1. 要改 `.github/workflows/build.yml`，**只能由助手用 GitHub 连接器（用户身份令牌）推**：Actions 自带的 `GITHUB_TOKEN` 不能推送/删除 `.github/workflows/*` 下的文件。
 2. commit message 统一用 `ci: <改了什么>`；不要 squash。
-3. 加/删 step 后必须同步更新 Notes 仓库 `hw-offload/01` 里的“17816 字节 / 16 步”这两个数字，否则下次核对会误判“被人改过”。
+3. 加/删 step 后必须同步更新 Notes 仓库 `hardware-offload/01` 里的“17816 字节 / 16 步”这两个数字，否则下次核对会误判“被人改过”。
 4. 新增机型：只扫 `an7581`、`an7583`，其他名字（如 7585f）不在矩阵内；要加机型先改 check-upstream 扫描逻辑。
 
 ## 相关
 
-- 文档仓库：`lzuodongtimes/Notes`（`hw-offload/` 目录）
+- 文档仓库：`lzuodongtimes/Notes`（`hardware-offload/` 目录）
 - 作者源码版（无内核改动）：`lzuodongtimes/Actions-PonWrt-All-Stock`
 - 卸载版（唯一出可用固件）：`lzuodongtimes/Actions-PonWrt-AI-Offload-Fix`
 - 上游源码：`pbs05/ponwrt`（默认分支 `master`，用 `main` 取 raw 会 404）
-- 飞书主文档：https://my.feishu.cn/docx/WOFYdKpexo9deUxCpBrcr9gOnpc
