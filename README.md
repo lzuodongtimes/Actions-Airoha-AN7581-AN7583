@@ -79,6 +79,19 @@ python3 tools/bell-supass/supass.py -f dumpdatamodel.html
 
 脚本用法与验证记录见 [`tools/bell-supass/`](tools/bell-supass/README.md)。
 
+不想在自己电脑上装 Python，可以在浏览器里解 —— Codespaces 是 GitHub 借你的云端 Linux 机器，输出只有你自己能看：
+
+1. 仓库页点 **Code** → **Codespaces** → **Create codespace on main**，等半分钟
+2. 底部终端里执行同一条命令：
+
+```sh
+python3 tools/bell-supass/supass.py -d "22u6zmz4ygRP+o1jYHyVow=="
+```
+
+3. 用完点 **Codespaces: Stop**（免费账号每月 60 核时，别让它空转）
+
+注意：**别用 Actions 解**。公开仓库的 run 日志对所有人可见，等于公开密码。仓库里的 `decrypt-supass.yml` 只在仓库转为私有后才会真正执行，公开状态下运行会直接报错退出。
+
 ### U 盘备份原厂分区方法
 
 接入 U 盘（FAT32 / exFAT），确认挂载点 `ls /mnt/`，然后备份核心分区：
