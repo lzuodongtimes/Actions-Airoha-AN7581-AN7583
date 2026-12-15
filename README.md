@@ -1,6 +1,6 @@
 # AN7581/AN7583 PonWrt 固件 · U-Boot / Stock2UBI 自动编译
 
-GitHub Actions 流水线，包含三条独立构建线。每 6 小时巡检一次上游源码，**有变动才先同步镜像快照再编译**，产物发布到本仓库 Releases。
+GitHub Actions 流水线，包含三条独立构建线。每 6 小时巡检一次上游源码，**有变动才编译**，产物与源码快照一起发布到本仓库 Releases。
 
 ## 三条构建线
 
@@ -15,15 +15,14 @@ GitHub Actions 流水线，包含三条独立构建线。每 6 小时巡检一�
 - **an7581**：13 款机型；**an7583**：2 款机型。
 - 具体机型清单以上游源码 `configs/` 目录为准；其他机型配置不在编译范围内。
 
-## 源码镜像（快照兜底）
+## 源码随固件发布（删库兜底）
 
-- 三个上游源码在本仓库各存一份镜像快照 Release，资产为源码 tar.gz，正文记录 `upstream_sha`、镜像时间与状态：
-  - `mirror-ponwrt`（`ponwrt-src.tar.gz`，两条固件线共用）
-  - `mirror-uboot-an758x`（`uboot-an758x-src.tar.gz`）
-  - `mirror-an758x-stock2ubi`（`stock2ubi-src.tar.gz`）
-- **编译一律从本仓库快照解包**，不直接依赖上游在线；快照保留浅 `.git`，保证版本号 `git describe` 可用。
-- 巡检发现上游有更新时，先把最新提交打成新快照覆盖旧资产，再从快照编译。
-- 上游不可达（含删库、网络中断）时**冻结在最后一次镜像快照**，不再出新版本；已发布到 Releases 的固件、U-Boot、工具产物不受影响。
+- 不设独立的源码镜像 Release。**源码 tar.gz 随每次固件/U-Boot/工具 Release 一起发布**，正文记录 `upstream_sha`：
+  - 两条 PonWrt 固件线各带 `ponwrt-src.tar.gz`
+  - U-Boot Release 带 `uboot-an758x-src.tar.gz`
+  - Stock2UBI Release 带 `stock2ubi-src.tar.gz`
+- 上游可达时直接 clone 最新提交；快照保留浅 `.git`，保证版本号 `git describe` 可用。
+- 上游不可达（含删库、网络中断）时，从上一个固件 Release 里下载源码 tar.gz 继续编译；已发布的固件产物不受影响。
 
 ## 两条固件线的通用调整
 
