@@ -12,26 +12,41 @@ concurrency:
 permissions:
   contents: write
 
+env:
+  UPSTREAM_URL: https://github.com/pbs05/ponwrt.git
+  MIRROR_TAG: mirror-ponwrt
+  MIRROR_ASSET: ponwrt-src.tar.gz
+
 jobs:
   check-upstream:
     runs-on: ubuntu-24.04
     outputs:
+      state: ${{ steps.check.outputs.state }}
       should_build: ${{ steps.check.outputs.should_build }}
       configs: ${{ steps.check.outputs.configs }}
       upstream_sha: ${{ steps.check.outputs.upstream_sha }}
     steps:
-      - name: Check pbs05/ponwrt updates and scan configs
+      - name: Probe upstream and read last mirror snapshot
         id: check
         run: |
-          UPSTREAM_SHA=$(git ls-remote https://github.com/pbs05/ponwrt.git HEAD | awk '{print $1}')
+          set -u
+          # 1) 探测上游是否可达；不可达（含删库、网络中断）一律冻结，沿用最后一次镜像快照，不再出新版本
+          if ! UPSTREAM_SHA=$(git ls-remote "$UPSTREAM_URL" HEAD 2>/dev/null | awk '{print $1}') || [ -z "$UPSTREAM_SHA" ]; then
+            echo "上游不可达，冻结在最后一次镜像快照，本轮跳过编译。"
+            echo "state=frozen" >> "$GITHUB_OUTPUT"
+            echo "should_build=false" >> "$GITHUB_OUTPUT"
+            echo "upstream_sha=" >> "$GITHUB_OUTPUT"
+            echo "configs=[]" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           echo "Latest pbs05/ponwrt HEAD: $UPSTREAM_SHA"
+          echo "state=active" >> "$GITHUB_OUTPUT"
           echo "upstream_sha=$UPSTREAM_SHA" >> "$GITHUB_OUTPUT"
 
-          # 注意：release list 只返回列表级字段，取不到 body；必须用 API 逐条读 release 正文
-          LAST_SHA=$(gh api --paginate "repos/${{ github.repository }}/releases?per_page=30" \
-            --jq '.[] | select(.tag_name | startswith("ponwrt-stock-")) | .body' 2>/dev/null \
+          # 2) 读本仓库镜像 Release 正文里记录的上次镜像 SHA
+          LAST_SHA=$(gh release view "$MIRROR_TAG" --json body --jq .body 2>/dev/null \
             | grep -oE 'upstream_sha:[[:space:]]*[0-9a-f]{40}' | head -n1 | awk '{print $2}' || true)
-          echo "Last built upstream SHA: ${LAST_SHA:-none}"
+          echo "Last mirrored SHA: ${LAST_SHA:-none}"
 
           if [ "${{ github.event_name }}" != "schedule" ] || [ -z "$LAST_SHA" ] || [ "$UPSTREAM_SHA" != "$LAST_SHA" ]; then
             SHOULD_BUILD="true"
@@ -41,7 +56,7 @@ jobs:
           echo "should_build=$SHOULD_BUILD" >> "$GITHUB_OUTPUT"
 
           if [ "$SHOULD_BUILD" = "true" ]; then
-            git clone --depth=1 https://github.com/pbs05/ponwrt.git /tmp/check-ponwrt
+            git clone --depth=1 "$UPSTREAM_URL" /tmp/check-ponwrt
             # 只编 an7581 / an7583 两个整机配置；
             # release.config 只是几个包的追加片段，没有 CONFIG_TARGET_*，
             # 单独编会退到默认 mediatek/filogic 目标，内核 kconfig 交互提问直接失败
@@ -58,15 +73,36 @@ jobs:
             echo "Detected configs: $CONFIG_LIST"
             echo "configs=$CONFIG_LIST" >> "$GITHUB_OUTPUT"
           else
-            echo "No upstream changes detected. Skipping firmware build."
+            echo "上游无变动，跳过本轮编译。"
             echo "configs=[]" >> "$GITHUB_OUTPUT"
           fi
         env:
           GH_TOKEN: ${{ github.token }}
 
-  build:
+  sync-mirror:
     needs: check-upstream
-    if: ${{ needs.check-upstream.outputs.should_build == 'true' }}
+    if: ${{ needs.check-upstream.outputs.state == 'active' && needs.check-upstream.outputs.should_build == 'true' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Clone upstream and publish mirror snapshot
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/mirror-src
+          git clone --depth=1 "$UPSTREAM_URL" /tmp/mirror-src
+          SNAP_SHA=$(git -C /tmp/mirror-src rev-parse HEAD)
+          # 保留 .git 浅克隆：version.mk 依赖 git describe 生成版本号
+          tar -czf "$MIRROR_ASSET" -C /tmp mirror-src
+          gh release create "$MIRROR_TAG" --title "源码镜像快照 pbs05/ponwrt" --notes "upstream_sha: $SNAP_SHA" || true
+          gh release upload "$MIRROR_TAG" "$MIRROR_ASSET" --clobber
+          gh release edit "$MIRROR_TAG" --notes "$(printf 'upstream_sha: %s\nmirrored_at: %s\nstatus: active' "$SNAP_SHA" "$(date -u +%Y-%m-%dT%H:%M:%SZ)")"
+          rm -rf /tmp/mirror-src "$MIRROR_ASSET"
+          echo "镜像快照已更新：$SNAP_SHA"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  build:
+    needs: [check-upstream, sync-mirror]
+    if: ${{ needs.check-upstream.outputs.state == 'active' && needs.check-upstream.outputs.should_build == 'true' }}
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -104,16 +140,24 @@ jobs:
             libncurses-dev libssl-dev python3-setuptools rsync swig unzip zlib1g-dev file wget jq
           sudo apt-get clean && sudo rm -rf /var/lib/apt/lists/*
 
-      - name: Clone pbs05/ponwrt and Aurora theme
+      - name: Download mirror snapshot and Aurora theme
         run: |
+          set -euo pipefail
+          # 从本仓库镜像 Release 取上次同步的源码快照，不再直接拉上游
+          mkdir -p /tmp/mirror-dl
+          gh release download "$MIRROR_TAG" --pattern "$MIRROR_ASSET" --dir /tmp/mirror-dl
+          tar -xzf "/tmp/mirror-dl/$MIRROR_ASSET" -C /tmp
+          mv /tmp/mirror-src /tmp/pw
+          rm -rf /tmp/mirror-dl
           # 保留 .git：version.mk 依赖 git describe 生成版本号，删掉会让 base-files 变成 xxx-unknown
-          git clone --depth=1 https://github.com/pbs05/ponwrt.git /tmp/pw
           git -C /tmp/pw tag -f v0.0.0-build 2>/dev/null || true
           git -C /tmp/pw describe --tags --always
 
           # luci-theme-aurora：仓库内已带编译好的静态资源，直接当本地 package 用，无需 npm 构建
           git clone --depth=1 https://github.com/eamonxg/luci-theme-aurora.git /tmp/pw/package/luci-theme-aurora
           rm -rf /tmp/pw/package/luci-theme-aurora/.git
+        env:
+          GH_TOKEN: ${{ github.token }}
 
       - name: Export XG-040G-MD preloader/bl31 ARTIFACTS
         run: |
@@ -227,7 +271,7 @@ jobs:
 
   release:
     needs: [check-upstream, build]
-    if: always() && needs.check-upstream.outputs.should_build == 'true'
+    if: always() && needs.check-upstream.outputs.state == 'active' && needs.check-upstream.outputs.should_build == 'true'
     runs-on: ubuntu-24.04
     steps:
       - name: Download all firmware artifacts
@@ -259,7 +303,7 @@ jobs:
           tag_name: ponwrt-stock-v${{ github.run_number }}
           name: PonWrt 基线固件 #${{ github.run_number }}
           body: |
-            Automated build for pbs05/ponwrt
+            Automated build from mirrored snapshot of pbs05/ponwrt
             upstream_sha: ${{ needs.check-upstream.outputs.upstream_sha }}
           files: final-release/*
           fail-on-unmatched-files: false
