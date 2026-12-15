@@ -1,4 +1,4 @@
-name: Build PonWrt Baseline (an7581/an7583, GRO restore + LuCI cache fix)
+name: 【主线固件】PonWrt Baseline（an7581/an7583 · 恢复 fraglist-GRO 默认 + 修复 LuCI 菜单缓存）
 
 on:
   workflow_dispatch: {}
@@ -350,7 +350,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ponwrt-all-v${{ github.run_number }}
-          name: PonWrt Baseline Build #${{ github.run_number }}
+          name: PonWrt 主线固件 #${{ github.run_number }}
           body: |
             Automated build for pbs05/ponwrt
             upstream_sha: ${{ needs.check-upstream.outputs.upstream_sha }}
