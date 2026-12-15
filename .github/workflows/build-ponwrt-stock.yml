@@ -15,9 +15,8 @@ permissions:
 env:
   REPO: ${{ github.repository }}
   UPSTREAM_URL: https://github.com/pbs05/ponwrt.git
-  MIRROR_TAG: source-mirror
-  MIRROR_ASSET: ponwrt-src.tar.gz
-  MIRROR_SHA_ASSET: ponwrt-src.sha
+  FW_TAG_PREFIX: ponwrt-stock-v
+  SRC_ASSET: ponwrt-src.tar.gz
 
 jobs:
   check-upstream:
@@ -29,7 +28,7 @@ jobs:
       upstream_sha: ${{ steps.check.outputs.upstream_sha }}
       source_mode: ${{ steps.check.outputs.source_mode }}
     steps:
-      - name: Probe upstream; fall back to last mirror snapshot
+      - name: Probe upstream; fall back to last firmware release source
         id: check
         run: |
           set -euo pipefail
@@ -50,14 +49,13 @@ jobs:
           if SRC_SHA=$(fetch_head "$UPSTREAM_URL"); then
             echo "Latest pbs05/ponwrt HEAD: $SRC_SHA"
           else
-            echo "::warning::pbs05/ponwrt 不可达（含删库/网络中断），改用最后镜像快照"
+            echo "::warning::pbs05/ponwrt 不可达（含删库/网络中断），改用最后固件 release 里的源码"
             SOURCE_MODE=mirror
-            mkdir -p /tmp/src-sha-dl
-            gh release download --repo "$REPO" "$MIRROR_TAG" --pattern "$MIRROR_SHA_ASSET" --dir /tmp/src-sha-dl 2>/dev/null || true
-            SRC_SHA=$(tr -d '[:space:]' < "/tmp/src-sha-dl/$MIRROR_SHA_ASSET" 2>/dev/null || true)
-            rm -rf /tmp/src-sha-dl
+            SRC_SHA=$(gh api --paginate "repos/$REPO/releases?per_page=100" \
+              --jq '.[] | select(.tag_name | startswith("ponwrt-stock-v")) | .body' 2>/dev/null \
+              | grep -oE 'upstream_sha:[[:space:]]*[0-9a-f]{40}' | head -n1 | awk '{print $2}' || true)
             if [ ${#SRC_SHA} -ne 40 ]; then
-              echo "上游不可达且没有可用镜像快照，冻结本轮，保留最后固件版本。"
+              echo "上游不可达且最后固件 release 里没有可用源码，冻结本轮，保留最后固件版本。"
               echo "state=frozen" >> "$GITHUB_OUTPUT"
               echo "should_build=false" >> "$GITHUB_OUTPUT"
               echo "source_mode=none" >> "$GITHUB_OUTPUT"
@@ -65,7 +63,7 @@ jobs:
               echo "configs=[]" >> "$GITHUB_OUTPUT"
               exit 0
             fi
-            echo "Last mirrored SHA (fallback): $SRC_SHA"
+            echo "Last firmware release SHA (fallback): $SRC_SHA"
           fi
 
           echo "state=active" >> "$GITHUB_OUTPUT"
@@ -91,10 +89,11 @@ jobs:
             if [ "$SOURCE_MODE" = "upstream" ]; then
               git clone --depth=1 "$UPSTREAM_URL" /tmp/check-ponwrt
             else
-              # 镜像模式没法 clone 上游：从镜像 release 取同一份源码快照来探测配置
+              # 上游不可达：从最后固件 release 的源码 asset 取快照来探测配置
               mkdir -p /tmp/check-dl
-              gh release download --repo "$REPO" "$MIRROR_TAG" --pattern "$MIRROR_ASSET" --dir /tmp/check-dl
-              tar -xzf "/tmp/check-dl/$MIRROR_ASSET" -C /tmp
+              LAST_TAG=$(gh api "repos/$REPO/releases?per_page=100" --jq '[.[] | select(.tag_name | startswith("ponwrt-stock-v")) | .tag_name] | .[0]')
+              gh release download "$LAST_TAG" --repo "$REPO" --pattern "$SRC_ASSET" --dir /tmp/check-dl
+              tar -xzf "/tmp/check-dl/$SRC_ASSET" -C /tmp
               mv /tmp/mirror-src /tmp/check-ponwrt
               rm -rf /tmp/check-dl
             fi
@@ -120,36 +119,40 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
 
-  sync-mirror:
+  prepare-source:
     needs: check-upstream
     if: ${{ needs.check-upstream.outputs.state == 'active' && needs.check-upstream.outputs.should_build == 'true' }}
     runs-on: ubuntu-24.04
     steps:
-      - name: Clone upstream and publish mirror snapshot
+      - name: Prepare source snapshot (from upstream or last firmware release)
         env:
           GH_TOKEN: ${{ github.token }}
           SOURCE_MODE: ${{ needs.check-upstream.outputs.source_mode }}
         run: |
           set -euo pipefail
-          if [ "$SOURCE_MODE" = "mirror" ]; then
-            echo "上游不可达：沿用已有镜像快照补编一次，不重新 clone（上游已不在，无法刷新镜像）。"
-            exit 0
+          if [ "$SOURCE_MODE" = "upstream" ]; then
+            rm -rf /tmp/mirror-src
+            git clone --depth=1 "$UPSTREAM_URL" /tmp/mirror-src
+            SNAP_SHA=$(git -C /tmp/mirror-src rev-parse HEAD)
+            # 保留 .git 浅克隆：version.mk 依赖 git describe 生成版本号
+            tar -czf "$SRC_ASSET" -C /tmp mirror-src
+            echo "upstream snapshot: $SNAP_SHA"
+          else
+            LAST_TAG=$(gh api "repos/$REPO/releases?per_page=100" --jq '[.[] | select(.tag_name | startswith("ponwrt-stock-v")) | .tag_name] | .[0]')
+            echo "upstream unavailable; reuse source from $LAST_TAG"
+            gh release download "$LAST_TAG" --repo "$REPO" --pattern "$SRC_ASSET" --dir . --clobber
           fi
+          test -s "$SRC_ASSET"
+          ls -lh "$SRC_ASSET"
           rm -rf /tmp/mirror-src
-          git clone --depth=1 "$UPSTREAM_URL" /tmp/mirror-src
-          SNAP_SHA=$(git -C /tmp/mirror-src rev-parse HEAD)
-          # 保留 .git 浅克隆：version.mk 依赖 git describe 生成版本号
-          tar -czf "$MIRROR_ASSET" -C /tmp mirror-src
-          printf '%s\n' "$SNAP_SHA" > "$MIRROR_SHA_ASSET"
-          gh release create --repo "$REPO" "$MIRROR_TAG" --title "源码镜像快照（统一 source-mirror）" \
-            --notes "ponwrt/fcm/uboot/stock2ubi 各用 <name>.tar.gz + <name>.sha；SHA 存于 .sha 资产，避免多 workflow 并发覆盖 body。" || true
-          gh release upload --repo "$REPO" "$MIRROR_TAG" "$MIRROR_ASSET" --clobber
-          gh release upload --repo "$REPO" "$MIRROR_TAG" "$MIRROR_SHA_ASSET" --clobber
-          rm -rf /tmp/mirror-src "$MIRROR_ASSET" "$MIRROR_SHA_ASSET"
-          echo "镜像快照已更新：$SNAP_SHA"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: source-snapshot
+          path: ponwrt-src.tar.gz
+          if-no-files-found: error
 
   build:
-    needs: [check-upstream, sync-mirror]
+    needs: [check-upstream, prepare-source]
     if: ${{ needs.check-upstream.outputs.state == 'active' && needs.check-upstream.outputs.should_build == 'true' }}
     runs-on: ubuntu-24.04
     strategy:
@@ -188,15 +191,18 @@ jobs:
             libncurses-dev libssl-dev python3-setuptools rsync swig unzip zlib1g-dev file wget jq
           sudo apt-get clean && sudo rm -rf /var/lib/apt/lists/*
 
-      - name: Download mirror snapshot and Aurora theme
+      - name: Download source snapshot artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: source-snapshot
+          path: source-dl
+      - name: Extract source snapshot and Aurora theme
         run: |
           set -euo pipefail
-          # 从本仓库镜像 Release 取上次同步的源码快照，不再直接拉上游
-          mkdir -p /tmp/mirror-dl
-          gh release download --repo "$REPO" "$MIRROR_TAG" --pattern "$MIRROR_ASSET" --dir /tmp/mirror-dl
-          tar -xzf "/tmp/mirror-dl/$MIRROR_ASSET" -C /tmp
+          # 源码快照经 Actions artifact 从 prepare-source 传来，不再依赖独立镜像 Release
+          tar -xzf "source-dl/$SRC_ASSET" -C /tmp
           mv /tmp/mirror-src /tmp/pw
-          rm -rf /tmp/mirror-dl
+          rm -rf source-dl
           # 保留 .git：version.mk 依赖 git describe 生成版本号，删掉会让 base-files 变成 xxx-unknown
           git -C /tmp/pw tag -f v0.0.0-build 2>/dev/null || true
           git -C /tmp/pw describe --tags --always
@@ -361,15 +367,21 @@ jobs:
           done
           ls -la final-release
 
+      - name: Attach source snapshot to release
+        uses: actions/download-artifact@v4
+        with:
+          name: source-snapshot
+          path: final-release
       - name: Release all hardware firmware
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ponwrt-stock-v${{ github.run_number }}
           name: PonWrt 基线固件 #${{ github.run_number }}
           body: |
-            Automated build from pbs05/ponwrt source (upstream or last mirror snapshot)
+            Automated build from pbs05/ponwrt source (upstream or last firmware release snapshot)
             upstream_sha: ${{ needs.check-upstream.outputs.upstream_sha }}
             source_mode: ${{ needs.check-upstream.outputs.source_mode }}
+            source_asset: ponwrt-src.tar.gz
           files: final-release/*
           fail_on_unmatched_files: false
 
