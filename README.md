@@ -31,6 +31,21 @@
 
 注意：改这个文件的 push 会**直接触发编译**（paths 命中）。只想改注释/说明而不想跑构建的话，告诉助手，让它用不触发的方式落盘。
 
+## 并入本仓库的其他构建线
+
+除上面的主线固件 `build.yml` 外，本仓库还并入了两条独立 build，各自独立巡检、独立出 Release，互不干扰：
+
+| Workflow | 上游源码 | 产物 tag 前缀 | 说明 |
+| --- | --- | --- | --- |
+| `build-ponwrt-stock.yml` | `pbs05/ponwrt`（`an7581` / `an7583`） | `ponwrt-stock-v<run_number>` | 作者源码版固件：内核一行不改，只做 LuCI/打包层调整，定位为上游基线与救砖对照 |
+| `build-uboot-stock2ubi.yml` | `pbs05/uboot-an758x` + `pbs05/an758x-stock2ubi` | `an758x-uboot-v<run_number>` / `stock2ubi-v<run_number>` | 13 个 AN758x 目标的 U-Boot（`.bin`/`.fip`）矩阵编译 + aarch64-musl 的 `an758x-stock2ubi` 二进制 |
+
+共同规则：
+
+- 每 6 小时 cron（`0 */6 * * *`）用 `git ls-remote` 取上游 HEAD，与最近同前缀 Release 正文里的 `upstream_sha` 比对；无变动且为定时触发则跳过。
+- 每次编译前**全新 clone 上游最新提交**（`--depth=1`），不沿用旧源码。
+- 编完发布到本仓库 Release；各条线 tag 前缀独立，不会互相覆盖。
+
 ## 当前状态
 
 - 最新产物 tag：**`ponwrt-all-v71`**
@@ -47,6 +62,7 @@
 ## 相关
 
 - 文档仓库：`lzuodongtimes/Notes`（`hardware-offload/` 目录）
-- 作者源码版（无内核改动）：`lzuodongtimes/Actions-PonWrt-All-Stock`
+- 作者源码版流水线已并入本仓库 `build-ponwrt-stock.yml`（原仓 `lzuodongtimes/Actions-PonWrt-All-Stock`）
+- U-Boot / Stock2UBI 流水线已并入本仓库 `build-uboot-stock2ubi.yml`（原仓 `lzuodongtimes/Actions-AN758x-UBoot-Stock2UBI`）
 - 卸载版（唯一出可用固件）：`lzuodongtimes/Actions-PonWrt-AI-Offload-Fix`
 - 上游源码：`pbs05/ponwrt`（默认分支 `master`，用 `main` 取 raw 会 404）
