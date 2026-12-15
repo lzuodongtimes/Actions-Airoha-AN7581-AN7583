@@ -1,4 +1,4 @@
-name: Build PonWrt Stock (an7581/an7583, author source, kernel untouched)
+name: 【基线固件】PonWrt Stock（an7581/an7583 · 作者源码未改内核，仅做主题/菜单/打包调整）
 
 on:
   workflow_dispatch: {}
@@ -257,7 +257,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ponwrt-stock-v${{ github.run_number }}
-          name: PonWrt Stock Build #${{ github.run_number }}
+          name: PonWrt 基线固件 #${{ github.run_number }}
           body: |
             Automated build for pbs05/ponwrt
             upstream_sha: ${{ needs.check-upstream.outputs.upstream_sha }}
