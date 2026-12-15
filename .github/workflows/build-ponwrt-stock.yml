@@ -15,8 +15,9 @@ permissions:
 env:
   REPO: ${{ github.repository }}
   UPSTREAM_URL: https://github.com/pbs05/ponwrt.git
-  MIRROR_TAG: mirror-ponwrt
+  MIRROR_TAG: source-mirror
   MIRROR_ASSET: ponwrt-src.tar.gz
+  MIRROR_SHA_ASSET: ponwrt-src.sha
 
 jobs:
   check-upstream:
@@ -51,8 +52,10 @@ jobs:
           else
             echo "::warning::pbs05/ponwrt 不可达（含删库/网络中断），改用最后镜像快照"
             SOURCE_MODE=mirror
-            SRC_SHA=$(gh release view --repo "$REPO" "$MIRROR_TAG" --json body --jq .body 2>/dev/null \
-              | grep -oE 'upstream_sha:[[:space:]]*[0-9a-f]{40}' | head -n1 | awk '{print $2}' || true)
+            mkdir -p /tmp/src-sha-dl
+            gh release download --repo "$REPO" "$MIRROR_TAG" --pattern "$MIRROR_SHA_ASSET" --dir /tmp/src-sha-dl 2>/dev/null || true
+            SRC_SHA=$(tr -d '[:space:]' < "/tmp/src-sha-dl/$MIRROR_SHA_ASSET" 2>/dev/null || true)
+            rm -rf /tmp/src-sha-dl
             if [ ${#SRC_SHA} -ne 40 ]; then
               echo "上游不可达且没有可用镜像快照，冻结本轮，保留最后固件版本。"
               echo "state=frozen" >> "$GITHUB_OUTPUT"
@@ -137,10 +140,12 @@ jobs:
           SNAP_SHA=$(git -C /tmp/mirror-src rev-parse HEAD)
           # 保留 .git 浅克隆：version.mk 依赖 git describe 生成版本号
           tar -czf "$MIRROR_ASSET" -C /tmp mirror-src
-          gh release create --repo "$REPO" "$MIRROR_TAG" --title "源码镜像快照 pbs05/ponwrt" --notes "upstream_sha: $SNAP_SHA" || true
+          printf '%s\n' "$SNAP_SHA" > "$MIRROR_SHA_ASSET"
+          gh release create --repo "$REPO" "$MIRROR_TAG" --title "源码镜像快照（统一 source-mirror）" \
+            --notes "ponwrt/fcm/uboot/stock2ubi 各用 <name>.tar.gz + <name>.sha；SHA 存于 .sha 资产，避免多 workflow 并发覆盖 body。" || true
           gh release upload --repo "$REPO" "$MIRROR_TAG" "$MIRROR_ASSET" --clobber
-          gh release edit --repo "$REPO" "$MIRROR_TAG" --notes "$(printf 'upstream_sha: %s\nmirrored_at: %s\nstatus: active' "$SNAP_SHA" "$(date -u +%Y-%m-%dT%H:%M:%SZ)")"
-          rm -rf /tmp/mirror-src "$MIRROR_ASSET"
+          gh release upload --repo "$REPO" "$MIRROR_TAG" "$MIRROR_SHA_ASSET" --clobber
+          rm -rf /tmp/mirror-src "$MIRROR_ASSET" "$MIRROR_SHA_ASSET"
           echo "镜像快照已更新：$SNAP_SHA"
 
   build:

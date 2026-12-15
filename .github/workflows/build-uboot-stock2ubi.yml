@@ -17,10 +17,12 @@ env:
   REPO: ${{ github.repository }}
   UBOOT_UPSTREAM: https://github.com/pbs05/uboot-an758x.git
   STOCK2UBI_UPSTREAM: https://github.com/pbs05/an758x-stock2ubi.git
-  UBOOT_MIRROR_TAG: mirror-uboot-an758x
+  UBOOT_MIRROR_TAG: source-mirror
   UBOOT_MIRROR_ASSET: uboot-an758x-src.tar.gz
-  S2U_MIRROR_TAG: mirror-an758x-stock2ubi
+  UBOOT_MIRROR_SHA: uboot-an758x-src.sha
+  S2U_MIRROR_TAG: source-mirror
   S2U_MIRROR_ASSET: stock2ubi-src.tar.gz
+  S2U_MIRROR_SHA: stock2ubi-src.sha
 
 jobs:
   check-uboot:
@@ -53,8 +55,10 @@ jobs:
           else
             echo "::warning::uboot-an758x 上游不可达（含删库/网络中断），改用最后镜像快照"
             SOURCE_MODE=mirror
-            SRC_SHA=$(gh release view --repo "$REPO" "$UBOOT_MIRROR_TAG" --json body --jq .body 2>/dev/null \
-              | grep -oE 'upstream_sha:[[:space:]]*[0-9a-f]{40}' | head -n1 | awk '{print $2}' || true)
+            mkdir -p /tmp/src-sha-dl
+            gh release download --repo "$REPO" "$UBOOT_MIRROR_TAG" --pattern "$UBOOT_MIRROR_SHA" --dir /tmp/src-sha-dl 2>/dev/null || true
+            SRC_SHA=$(tr -d '[:space:]' < "/tmp/src-sha-dl/$UBOOT_MIRROR_SHA" 2>/dev/null || true)
+            rm -rf /tmp/src-sha-dl
             if [ ${#SRC_SHA} -ne 40 ]; then
               echo "上游不可达且没有可用镜像快照，冻结本轮，保留最后固件版本。"
               echo "state=frozen" >> "$GITHUB_OUTPUT"
@@ -115,8 +119,10 @@ jobs:
           else
             echo "::warning::an758x-stock2ubi 上游不可达（含删库/网络中断），改用最后镜像快照"
             SOURCE_MODE=mirror
-            SRC_SHA=$(gh release view --repo "$REPO" "$S2U_MIRROR_TAG" --json body --jq .body 2>/dev/null \
-              | grep -oE 'upstream_sha:[[:space:]]*[0-9a-f]{40}' | head -n1 | awk '{print $2}' || true)
+            mkdir -p /tmp/src-sha-dl
+            gh release download --repo "$REPO" "$S2U_MIRROR_TAG" --pattern "$S2U_MIRROR_SHA" --dir /tmp/src-sha-dl 2>/dev/null || true
+            SRC_SHA=$(tr -d '[:space:]' < "/tmp/src-sha-dl/$S2U_MIRROR_SHA" 2>/dev/null || true)
+            rm -rf /tmp/src-sha-dl
             if [ ${#SRC_SHA} -ne 40 ]; then
               echo "上游不可达且没有可用镜像快照，冻结本轮，保留最后固件版本。"
               echo "state=frozen" >> "$GITHUB_OUTPUT"
@@ -166,10 +172,12 @@ jobs:
           git clone --depth=1 "$UBOOT_UPSTREAM" /tmp/mirror-src
           SNAP_SHA=$(git -C /tmp/mirror-src rev-parse HEAD)
           tar -czf "$UBOOT_MIRROR_ASSET" -C /tmp mirror-src
-          gh release create --repo "$REPO" "$UBOOT_MIRROR_TAG" --title "源码镜像快照 pbs05/uboot-an758x" --notes "upstream_sha: $SNAP_SHA" || true
+          printf '%s\n' "$SNAP_SHA" > "$UBOOT_MIRROR_SHA"
+          gh release create --repo "$REPO" "$UBOOT_MIRROR_TAG" --title "源码镜像快照（统一 source-mirror）" \
+            --notes "ponwrt/fcm/uboot/stock2ubi 各用 <name>.tar.gz + <name>.sha；SHA 存于 .sha 资产。" || true
           gh release upload --repo "$REPO" "$UBOOT_MIRROR_TAG" "$UBOOT_MIRROR_ASSET" --clobber
-          gh release edit --repo "$REPO" "$UBOOT_MIRROR_TAG" --notes "$(printf 'upstream_sha: %s\nmirrored_at: %s\nstatus: active' "$SNAP_SHA" "$(date -u +%Y-%m-%dT%H:%M:%SZ)")"
-          rm -rf /tmp/mirror-src "$UBOOT_MIRROR_ASSET"
+          gh release upload --repo "$REPO" "$UBOOT_MIRROR_TAG" "$UBOOT_MIRROR_SHA" --clobber
+          rm -rf /tmp/mirror-src "$UBOOT_MIRROR_ASSET" "$UBOOT_MIRROR_SHA"
           echo "U-Boot 镜像快照已更新：$SNAP_SHA"
 
   sync-stock2ubi:
@@ -191,10 +199,12 @@ jobs:
           git clone --depth=1 "$STOCK2UBI_UPSTREAM" /tmp/mirror-src
           SNAP_SHA=$(git -C /tmp/mirror-src rev-parse HEAD)
           tar -czf "$S2U_MIRROR_ASSET" -C /tmp mirror-src
-          gh release create --repo "$REPO" "$S2U_MIRROR_TAG" --title "源码镜像快照 pbs05/an758x-stock2ubi" --notes "upstream_sha: $SNAP_SHA" || true
+          printf '%s\n' "$SNAP_SHA" > "$S2U_MIRROR_SHA"
+          gh release create --repo "$REPO" "$S2U_MIRROR_TAG" --title "源码镜像快照（统一 source-mirror）" \
+            --notes "ponwrt/fcm/uboot/stock2ubi 各用 <name>.tar.gz + <name>.sha；SHA 存于 .sha 资产。" || true
           gh release upload --repo "$REPO" "$S2U_MIRROR_TAG" "$S2U_MIRROR_ASSET" --clobber
-          gh release edit --repo "$REPO" "$S2U_MIRROR_TAG" --notes "$(printf 'upstream_sha: %s\nmirrored_at: %s\nstatus: active' "$SNAP_SHA" "$(date -u +%Y-%m-%dT%H:%M:%SZ)")"
-          rm -rf /tmp/mirror-src "$S2U_MIRROR_ASSET"
+          gh release upload --repo "$REPO" "$S2U_MIRROR_TAG" "$S2U_MIRROR_SHA" --clobber
+          rm -rf /tmp/mirror-src "$S2U_MIRROR_ASSET" "$S2U_MIRROR_SHA"
           echo "Stock2UBI 镜像快照已更新：$SNAP_SHA"
 
   build-uboot:
