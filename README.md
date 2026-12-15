@@ -21,7 +21,7 @@
 
 | 项 | 值 |
 |---|---|
-| workflow 名 | `Build PonWrt for All Supported Hardware` |
+| workflow 名 | `Build PonWrt Baseline (an7581/an7583, GRO restore + LuCI cache fix)` |
 | 触发 | `workflow_dispatch` + push main 且 paths 命中 `.github/workflows/build.yml` + 每 6 小时 cron |
 | 并发 | **无 concurrency 组**：同仓库两次运行会并行（同一 tag 前缀可能撞号，手工触发前先看一眼正在跑的运行） |
 | 权限 | `contents: write` |
