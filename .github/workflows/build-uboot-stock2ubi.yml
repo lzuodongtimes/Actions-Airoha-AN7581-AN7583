@@ -16,26 +16,38 @@ permissions:
 env:
   UBOOT_UPSTREAM: https://github.com/pbs05/uboot-an758x.git
   STOCK2UBI_UPSTREAM: https://github.com/pbs05/an758x-stock2ubi.git
+  UBOOT_MIRROR_TAG: mirror-uboot-an758x
+  UBOOT_MIRROR_ASSET: uboot-an758x-src.tar.gz
+  S2U_MIRROR_TAG: mirror-an758x-stock2ubi
+  S2U_MIRROR_ASSET: stock2ubi-src.tar.gz
 
 jobs:
   check-uboot:
     runs-on: ubuntu-24.04
     outputs:
+      state: ${{ steps.check.outputs.state }}
       should_build: ${{ steps.check.outputs.should_build }}
       upstream_sha: ${{ steps.check.outputs.upstream_sha }}
     steps:
-      - name: Check pbs05/uboot-an758x updates
+      - name: Check pbs05/uboot-an758x and read last mirror snapshot
         id: check
         run: |
-          UPSTREAM_SHA=$(git ls-remote "$UBOOT_UPSTREAM" HEAD | awk '{print $1}')
+          set -u
+          # 上游不可达（含删库、网络中断）一律冻结，沿用最后一次镜像快照，不再出新版本
+          if ! UPSTREAM_SHA=$(git ls-remote "$UBOOT_UPSTREAM" HEAD 2>/dev/null | awk '{print $1}') || [ -z "$UPSTREAM_SHA" ]; then
+            echo "u-boot 上游不可达，冻结在最后一次镜像快照，本轮跳过。"
+            echo "state=frozen" >> "$GITHUB_OUTPUT"
+            echo "should_build=false" >> "$GITHUB_OUTPUT"
+            echo "upstream_sha=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           echo "Latest uboot-an758x HEAD: $UPSTREAM_SHA"
+          echo "state=active" >> "$GITHUB_OUTPUT"
           echo "upstream_sha=$UPSTREAM_SHA" >> "$GITHUB_OUTPUT"
 
-          # 注意：gh release list 取不到 release 正文，必须走 API
-          LAST_SHA=$(gh api --paginate "repos/${{ github.repository }}/releases?per_page=30" \
-            --jq '.[] | select(.tag_name | startswith("an758x-uboot-")) | .body' 2>/dev/null \
+          LAST_SHA=$(gh release view "UBOOT_MIRROR_TAG" --json body --jq .body 2>/dev/null \
             | grep -oE 'upstream_sha:[[:space:]]*[0-9a-f]{40}' | head -n1 | awk '{print $2}' || true)
-          echo "Last built upstream SHA: ${LAST_SHA:-none}"
+          echo "Last mirrored SHA: ${LAST_SHA:-none}"
 
           if [ "${{ github.event_name }}" != "schedule" ] || [ -z "$LAST_SHA" ] || [ "$UPSTREAM_SHA" != "$LAST_SHA" ]; then
             SHOULD_BUILD="true"
@@ -44,7 +56,7 @@ jobs:
           fi
           echo "should_build=$SHOULD_BUILD" >> "$GITHUB_OUTPUT"
           if [ "$SHOULD_BUILD" = "false" ]; then
-            echo "上游未更新，跳过编译。"
+            echo "上游无变动，跳过本轮。"
           fi
         env:
           GH_TOKEN: ${{ github.token }}
@@ -52,21 +64,28 @@ jobs:
   check-stock2ubi:
     runs-on: ubuntu-24.04
     outputs:
+      state: ${{ steps.check.outputs.state }}
       should_build: ${{ steps.check.outputs.should_build }}
       upstream_sha: ${{ steps.check.outputs.upstream_sha }}
     steps:
-      - name: Check pbs05/an758x-stock2ubi updates
+      - name: Check pbs05/an758x-stock2ubi and read last mirror snapshot
         id: check
         run: |
-          UPSTREAM_SHA=$(git ls-remote "$STOCK2UBI_UPSTREAM" HEAD | awk '{print $1}')
+          set -u
+          if ! UPSTREAM_SHA=$(git ls-remote "$STOCK2UBI_UPSTREAM" HEAD 2>/dev/null | awk '{print $1}') || [ -z "$UPSTREAM_SHA" ]; then
+            echo "stock2ubi 上游不可达，冻结在最后一次镜像快照，本轮跳过。"
+            echo "state=frozen" >> "$GITHUB_OUTPUT"
+            echo "should_build=false" >> "$GITHUB_OUTPUT"
+            echo "upstream_sha=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           echo "Latest an758x-stock2ubi HEAD: $UPSTREAM_SHA"
+          echo "state=active" >> "$GITHUB_OUTPUT"
           echo "upstream_sha=$UPSTREAM_SHA" >> "$GITHUB_OUTPUT"
 
-          # 注意：gh release list 取不到 release 正文，必须走 API
-          LAST_SHA=$(gh api --paginate "repos/${{ github.repository }}/releases?per_page=30" \
-            --jq '.[] | select(.tag_name | startswith("stock2ubi-v")) | .body' 2>/dev/null \
+          LAST_SHA=$(gh release view "S2U_MIRROR_TAG" --json body --jq .body 2>/dev/null \
             | grep -oE 'upstream_sha:[[:space:]]*[0-9a-f]{40}' | head -n1 | awk '{print $2}' || true)
-          echo "Last built upstream SHA: ${LAST_SHA:-none}"
+          echo "Last mirrored SHA: ${LAST_SHA:-none}"
 
           if [ "${{ github.event_name }}" != "schedule" ] || [ -z "$LAST_SHA" ] || [ "$UPSTREAM_SHA" != "$LAST_SHA" ]; then
             SHOULD_BUILD="true"
@@ -75,14 +94,54 @@ jobs:
           fi
           echo "should_build=$SHOULD_BUILD" >> "$GITHUB_OUTPUT"
           if [ "$SHOULD_BUILD" = "false" ]; then
-            echo "上游未更新，跳过编译。"
+            echo "上游无变动，跳过本轮。"
           fi
         env:
           GH_TOKEN: ${{ github.token }}
 
-  build-uboot:
+  sync-uboot:
     needs: check-uboot
-    if: ${{ needs.check-uboot.outputs.should_build == 'true' }}
+    if: ${{ needs.check-uboot.outputs.state == 'active' && needs.check-uboot.outputs.should_build == 'true' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Clone upstream and publish mirror snapshot
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/mirror-src
+          git clone --depth=1 "$UBOOT_UPSTREAM" /tmp/mirror-src
+          SNAP_SHA=$(git -C /tmp/mirror-src rev-parse HEAD)
+          tar -czf "$UBOOT_MIRROR_ASSET" -C /tmp mirror-src
+          gh release create "$UBOOT_MIRROR_TAG" --title "源码镜像快照 pbs05/uboot-an758x" --notes "upstream_sha: $SNAP_SHA" || true
+          gh release upload "$UBOOT_MIRROR_TAG" "$UBOOT_MIRROR_ASSET" --clobber
+          gh release edit "$UBOOT_MIRROR_TAG" --notes "$(printf 'upstream_sha: %s\nmirrored_at: %s\nstatus: active' "$SNAP_SHA" "$(date -u +%Y-%m-%dT%H:%M:%SZ)")"
+          rm -rf /tmp/mirror-src "$UBOOT_MIRROR_ASSET"
+          echo "U-Boot 镜像快照已更新：$SNAP_SHA"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  sync-stock2ubi:
+    needs: check-stock2ubi
+    if: ${{ needs.check-stock2ubi.outputs.state == 'active' && needs.check-stock2ubi.outputs.should_build == 'true' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Clone upstream and publish mirror snapshot
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/mirror-src
+          git clone --depth=1 "$STOCK2UBI_UPSTREAM" /tmp/mirror-src
+          SNAP_SHA=$(git -C /tmp/mirror-src rev-parse HEAD)
+          tar -czf "$S2U_MIRROR_ASSET" -C /tmp mirror-src
+          gh release create "$S2U_MIRROR_TAG" --title "源码镜像快照 pbs05/an758x-stock2ubi" --notes "upstream_sha: $SNAP_SHA" || true
+          gh release upload "$S2U_MIRROR_TAG" "$S2U_MIRROR_ASSET" --clobber
+          gh release edit "$S2U_MIRROR_TAG" --notes "$(printf 'upstream_sha: %s\nmirrored_at: %s\nstatus: active' "$SNAP_SHA" "$(date -u +%Y-%m-%dT%H:%M:%SZ)")"
+          rm -rf /tmp/mirror-src "$S2U_MIRROR_ASSET"
+          echo "Stock2UBI 镜像快照已更新：$SNAP_SHA"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  build-uboot:
+    needs: [check-uboot, sync-uboot]
+    if: ${{ needs.check-uboot.outputs.state == 'active' && needs.check-uboot.outputs.should_build == 'true' }}
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -127,10 +186,17 @@ jobs:
             | tar -xz -C "$RUNNER_TEMP"
           echo "MBEDTLS_DIR=$RUNNER_TEMP/mbedtls-3.4.1" >> "$GITHUB_ENV"
 
-      - name: Clone uboot-an758x
+      - name: Download mirror snapshot
         run: |
-          git clone --depth=1 "$UBOOT_UPSTREAM" "$RUNNER_TEMP/ub"
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/mirror-dl"
+          gh release download "$UBOOT_MIRROR_TAG" --pattern "$UBOOT_MIRROR_ASSET" --dir "$RUNNER_TEMP/mirror-dl"
+          tar -xzf "$RUNNER_TEMP/mirror-dl/$UBOOT_MIRROR_ASSET" -C "$RUNNER_TEMP"
+          mv "$RUNNER_TEMP/mirror-src" "$RUNNER_TEMP/ub"
+          rm -rf "$RUNNER_TEMP/mirror-dl"
           git -C "$RUNNER_TEMP/ub" log -1 --oneline
+        env:
+          GH_TOKEN: ${{ github.token }}
 
       - name: Build ${{ matrix.target }}
         env:
@@ -151,14 +217,21 @@ jobs:
           if-no-files-found: error
 
   build-stock2ubi:
-    needs: check-stock2ubi
-    if: ${{ needs.check-stock2ubi.outputs.should_build == 'true' }}
+    needs: [check-stock2ubi, sync-stock2ubi]
+    if: ${{ needs.check-stock2ubi.outputs.state == 'active' && needs.check-stock2ubi.outputs.should_build == 'true' }}
     runs-on: ubuntu-24.04
     steps:
-      - name: Clone stock2ubi
+      - name: Download mirror snapshot
         run: |
-          git clone --depth=1 "$STOCK2UBI_UPSTREAM" /tmp/s2u
+          set -euo pipefail
+          mkdir -p /tmp/mirror-dl
+          gh release download "$S2U_MIRROR_TAG" --pattern "$S2U_MIRROR_ASSET" --dir /tmp/mirror-dl
+          tar -xzf "/tmp/mirror-dl/$S2U_MIRROR_ASSET" -C /tmp
+          mv /tmp/mirror-src /tmp/s2u
+          rm -rf /tmp/mirror-dl
           git -C /tmp/s2u log -1 --oneline
+        env:
+          GH_TOKEN: ${{ github.token }}
 
       - name: Install Rust target
         run: |
@@ -183,7 +256,7 @@ jobs:
 
   release-uboot:
     needs: [check-uboot, build-uboot]
-    if: ${{ needs.check-uboot.outputs.should_build == 'true' && needs.build-uboot.result == 'success' }}
+    if: ${{ needs.check-uboot.outputs.state == 'active' && needs.check-uboot.outputs.should_build == 'true' && needs.build-uboot.result == 'success' }}
     runs-on: ubuntu-24.04
     steps:
       - name: Download all artifacts
@@ -206,7 +279,7 @@ jobs:
           tag_name: an758x-uboot-v${{ github.run_number }}
           name: AN758x U-Boot #${{ github.run_number }}
           body: |
-            Automated build for pbs05/uboot-an758x
+            Automated build from mirrored snapshot of pbs05/uboot-an758x
             upstream_sha: ${{ needs.check-uboot.outputs.upstream_sha }}
           files: final-release/*
           fail-on-unmatched-files: false
@@ -218,7 +291,7 @@ jobs:
 
   release-stock2ubi:
     needs: [check-stock2ubi, build-stock2ubi]
-    if: ${{ needs.check-stock2ubi.outputs.should_build == 'true' && needs.build-stock2ubi.result == 'success' }}
+    if: ${{ needs.check-stock2ubi.outputs.state == 'active' && needs.check-stock2ubi.outputs.should_build == 'true' && needs.build-stock2ubi.result == 'success' }}
     runs-on: ubuntu-24.04
     steps:
       - name: Download artifact
@@ -233,7 +306,7 @@ jobs:
           tag_name: stock2ubi-v${{ github.run_number }}
           name: Stock2UBI 工具 #${{ github.run_number }}
           body: |
-            Automated build for pbs05/an758x-stock2ubi
+            Automated build from mirrored snapshot of pbs05/an758x-stock2ubi
             upstream_sha: ${{ needs.check-stock2ubi.outputs.upstream_sha }}
           files: release/an758x-stock2ubi
           fail-on-unmatched-files: false
