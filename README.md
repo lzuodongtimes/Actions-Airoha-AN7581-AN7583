@@ -65,7 +65,19 @@ GitHub Actions 流水线，包含三条独立构建线。每 6 小时巡检一�
 
 在页面中搜索 `SuPassword`，找到类似 `v="22u6zmz4ygRP+o1jYHyVow=="` 的字段，引号中的 `22u6zmz4ygRP+o1jYHyVow==` 就是加密后的 root 密码。
 
-使用贝尔解密密文25.2.11.exe，将上面得到的加密串粘贴进去即可得到明文密码。
+把加密串交给仓库内的脚本解（纯标准库、离线运行，不需要任何 exe）：
+
+```sh
+python3 tools/bell-supass/supass.py -d "22u6zmz4ygRP+o1jYHyVow=="
+```
+
+也可以对保存下来的页面整份扫描，直接列出 `SuPassword`、`Password`、`UserName`：
+
+```sh
+python3 tools/bell-supass/supass.py -f dumpdatamodel.html
+```
+
+脚本用法与验证记录见 [`tools/bell-supass/`](tools/bell-supass/README.md)。
 
 ### U 盘备份原厂分区方法
 
