@@ -65,7 +65,13 @@ GitHub Actions 流水线，包含三条独立构建线。每 6 小时巡检一�
 
 在页面中搜索 `SuPassword`，找到类似 `v="22u6zmz4ygRP+o1jYHyVow=="` 的字段，引号中的 `22u6zmz4ygRP+o1jYHyVow==` 就是加密后的 root 密码。
 
-把加密串交给仓库内的脚本解（纯标准库、离线运行，不需要任何 exe）：
+**最快的方式：打开在线解密页，粘进去就行**
+
+> https://lzuodongtimes.github.io/Actions-Airoha-an758x/
+
+纯浏览器本地计算，不联网上传，手机上也能用。不想联网就把 [`tools/bell-supass/decode.html`](tools/bell-supass/decode.html) 下载下来双击打开，功能完全一样。
+
+命令行版（纯标准库、离线，不需要任何 exe）：
 
 ```sh
 python3 tools/bell-supass/supass.py -d "22u6zmz4ygRP+o1jYHyVow=="
@@ -85,14 +91,16 @@ python3 tools/bell-supass/paste.py
 
 粘一条出一行，粘整行 `<SuPassword ... v="...">` 也行；Codespaces 里已经配好别名，敲 `supass` 就能进。
 
-完全不想碰命令，就把 [`tools/bell-supass/decode.html`](tools/bell-supass/decode.html) 下载下来双击打开，粘进去点「解密」——纯浏览器本地计算，不联网、不上传，手机上也能用。
-
 脚本用法与验证记录见 [`tools/bell-supass/`](tools/bell-supass/README.md)。
 
-不想在自己电脑上装 Python，可以在浏览器里解 —— Codespaces 是 GitHub 借你的云端 Linux 机器，输出只有你自己能看：
+### 不装 Python 的两种用法
+
+**在线网页**：直接打开 https://lzuodongtimes.github.io/Actions-Airoha-an758x/ ，粘密文点「解密」。
+
+**Codespaces**（GitHub 借你一台云端 Linux，输出只有你自己能看）：
 
 1. 仓库页点 **Code** → **Codespaces** → **Create codespace on main**，等半分钟
-2. 底部终端里执行同一条命令：
+2. 底部终端里敲 `supass` 回车，然后粘密文；或执行：
 
 ```sh
 python3 tools/bell-supass/supass.py -d "22u6zmz4ygRP+o1jYHyVow=="
@@ -100,7 +108,9 @@ python3 tools/bell-supass/supass.py -d "22u6zmz4ygRP+o1jYHyVow=="
 
 3. 用完点 **Codespaces: Stop**（免费账号每月 60 核时，别让它空转）
 
-注意：**别用 Actions 解**。公开仓库的 run 日志对所有人可见，等于公开密码。仓库里的 `decrypt-supass.yml` 只在仓库转为私有后才会真正执行，公开状态下运行会直接报错退出。
+**Actions 表单**：仓库转成私有后，去 Actions 跑「【工具】解密 SuPassword」，输入框里只填密文（整行粘也行），结果在 run 的 Summary 里。
+
+注意：**公开仓库别用 Actions 解**，run 日志对所有访问者可见，等于把密码贴在公开网页上。仓库里的 `decrypt-supass.yml` 第一步就硬校验仓库必须为私有，公开状态会直接失败退出。
 
 ### U 盘备份原厂分区方法
 
