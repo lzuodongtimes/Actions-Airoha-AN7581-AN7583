@@ -1,4 +1,4 @@
-name: Build PonWrt for All Supported Hardware (author source, unmodified kernel)
+name: Build PonWrt Stock (an7581/an7583, author source, kernel untouched)
 
 on:
   workflow_dispatch: {}
@@ -257,7 +257,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ponwrt-stock-v${{ github.run_number }}
-          name: PonWrt All Hardware (author source, unmodified kernel) #${{ github.run_number }}
+          name: PonWrt Stock Build #${{ github.run_number }}
           body: |
             Automated build for pbs05/ponwrt
             upstream_sha: ${{ needs.check-upstream.outputs.upstream_sha }}
