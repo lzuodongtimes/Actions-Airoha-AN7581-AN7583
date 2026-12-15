@@ -39,5 +39,3 @@ GitHub Actions 流水线，包含三条独立构建线。每 6 小时巡检一�
 ## 相关仓库
 
 - 上游：`pbs05/ponwrt`（默认分支 `master`）、`pbs05/uboot-an758x`、`pbs05/an758x-stock2ubi`
-- 桥接硬件卸载版：`lzuodongtimes/Actions-PonWrt-AI-Offload-Fix`
-- 卸载相关文档：`lzuodongtimes/Notes`
