@@ -19,6 +19,24 @@ python3 supass.py -e "aDm8H%MdA"
 
 Windows 下把 `python3` 换成 `python` 即可。
 
+## 在浏览器里解（Codespaces，不用装 Python）
+
+本仓带了 `.devcontainer/devcontainer.json`，Codespaces 开箱就能用：
+
+1. 仓库页右上 **Code** → **Codespaces** → **Create codespace on main**
+2. 等半分钟左右，底部终端就绪（启动时会自动跑一次自检，打印出 `admin`）
+3. 直接执行：
+
+```sh
+python3 tools/bell-supass/supass.py -d "22u6zmz4ygRP+o1jYHyVow=="
+```
+
+4. 用完点左下 **Codespaces: Stop**，别让它空转（免费账号每月 60 核时）
+
+Codespaces 是你账号下的私有云机器，输出不进仓库、不进 Actions 日志，**公开仓库也能安全用**。
+
+> 不要改用 Actions 来解：公开仓库的 run 日志对所有访问者可见，等于把密码贴在公开网页上。仓库里那个 `decrypt-supass.yml` 第一步就硬校验仓库必须是私有，公开仓会直接失败退出。
+
 ## 参数
 
 | 参数 | 作用 |
