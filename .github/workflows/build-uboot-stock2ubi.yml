@@ -45,7 +45,7 @@ jobs:
           echo "state=active" >> "$GITHUB_OUTPUT"
           echo "upstream_sha=$UPSTREAM_SHA" >> "$GITHUB_OUTPUT"
 
-          LAST_SHA=$(gh release view "UBOOT_MIRROR_TAG" --json body --jq .body 2>/dev/null \
+          LAST_SHA=$(gh release view "$UBOOT_MIRROR_TAG" --json body --jq .body 2>/dev/null \
             | grep -oE 'upstream_sha:[[:space:]]*[0-9a-f]{40}' | head -n1 | awk '{print $2}' || true)
           echo "Last mirrored SHA: ${LAST_SHA:-none}"
 
@@ -83,7 +83,7 @@ jobs:
           echo "state=active" >> "$GITHUB_OUTPUT"
           echo "upstream_sha=$UPSTREAM_SHA" >> "$GITHUB_OUTPUT"
 
-          LAST_SHA=$(gh release view "S2U_MIRROR_TAG" --json body --jq .body 2>/dev/null \
+          LAST_SHA=$(gh release view "$S2U_MIRROR_TAG" --json body --jq .body 2>/dev/null \
             | grep -oE 'upstream_sha:[[:space:]]*[0-9a-f]{40}' | head -n1 | awk '{print $2}' || true)
           echo "Last mirrored SHA: ${LAST_SHA:-none}"
 
