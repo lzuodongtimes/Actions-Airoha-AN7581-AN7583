@@ -301,7 +301,10 @@ jobs:
 
           # 只清本次编译产生的中间产物
           rm -rf build_dir/ staging_dir/ logs/ bin/ dl/ tmp/ .config.old 2>/dev/null || true
-          rm -rf /tmp/pw /var/tmp/*
+          # 不清 /var/tmp：里面是 systemd 服务私有目录（systemd-private-*），
+          # runner 用户无权删除，rm 返回非 0 会让整个 set -e 编译步骤判失败，
+          # 导致已编好的固件无法进入 release。只删本次源码目录即可。
+          rm -rf /tmp/pw 2>/dev/null || true
           ls -la "${{ github.workspace }}/release-files/${{ matrix.config_name }}"
           df -h
 
