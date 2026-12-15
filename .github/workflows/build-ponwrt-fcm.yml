@@ -210,9 +210,22 @@ jobs:
           GH_TOKEN: ${{ github.token }}
 
       - name: Update and install feeds
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           cd /tmp/pw
-          ./scripts/feeds update -a
+          # GitHub 对匿名 git clone 限流(60/h/IP)；两个 matrix job 并发 clone 十几个 feed 会撞 403。
+          # 用 GITHUB_TOKEN 认证(5000/h)，并对 update 加重试，避免偶发 403 让整个编译失败。
+          git config --global http.https://github.com/.extraheader \
+            "AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          feeds_ok=0
+          for i in 1 2 3; do
+            if ./scripts/feeds update -a; then feeds_ok=1; break; fi
+            echo "feeds update 第 $i 次失败，清理残留后重试"
+            rm -rf feeds package/feeds 2>/dev/null || true
+            sleep 10
+          done
+          [ "$feeds_ok" = 1 ] || { echo "feeds update 连续 3 次失败，中止"; exit 1; }
           ./scripts/feeds install -a
 
       - name: Apply ${{ matrix.config_name }}.config with release.config
