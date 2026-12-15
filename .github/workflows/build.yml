@@ -1,4 +1,4 @@
-name: Build PonWrt for All Supported Hardware
+name: Build PonWrt Baseline (an7581/an7583, GRO restore + LuCI cache fix)
 
 on:
   workflow_dispatch: {}
@@ -350,7 +350,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ponwrt-all-v${{ github.run_number }}
-          name: PonWrt All Supported Hardware Build #${{ github.run_number }}
+          name: PonWrt Baseline Build #${{ github.run_number }}
           body: |
             Automated build for pbs05/ponwrt
             upstream_sha: ${{ needs.check-upstream.outputs.upstream_sha }}
