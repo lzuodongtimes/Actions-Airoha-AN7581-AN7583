@@ -13,6 +13,7 @@ permissions:
   contents: write
 
 env:
+  REPO: ${{ github.repository }}
   UPSTREAM_URL: https://github.com/pbs05/ponwrt.git
   MIRROR_TAG: mirror-ponwrt
   MIRROR_ASSET: ponwrt-src.tar.gz
@@ -44,7 +45,7 @@ jobs:
           echo "upstream_sha=$UPSTREAM_SHA" >> "$GITHUB_OUTPUT"
 
           # 2) 读本仓库镜像 Release 正文里记录的上次镜像 SHA
-          LAST_SHA=$(gh release view "$MIRROR_TAG" --json body --jq .body 2>/dev/null \
+          LAST_SHA=$(gh release view --repo "$REPO" "$MIRROR_TAG" --json body --jq .body 2>/dev/null \
             | grep -oE 'upstream_sha:[[:space:]]*[0-9a-f]{40}' | head -n1 | awk '{print $2}' || true)
           echo "Last mirrored SHA: ${LAST_SHA:-none}"
 
@@ -92,9 +93,9 @@ jobs:
           SNAP_SHA=$(git -C /tmp/mirror-src rev-parse HEAD)
           # 保留 .git 浅克隆：version.mk 依赖 git describe 生成版本号
           tar -czf "$MIRROR_ASSET" -C /tmp mirror-src
-          gh release create "$MIRROR_TAG" --title "源码镜像快照 pbs05/ponwrt" --notes "upstream_sha: $SNAP_SHA" || true
-          gh release upload "$MIRROR_TAG" "$MIRROR_ASSET" --clobber
-          gh release edit "$MIRROR_TAG" --notes "$(printf 'upstream_sha: %s\nmirrored_at: %s\nstatus: active' "$SNAP_SHA" "$(date -u +%Y-%m-%dT%H:%M:%SZ)")"
+          gh release create --repo "$REPO" "$MIRROR_TAG" --title "源码镜像快照 pbs05/ponwrt" --notes "upstream_sha: $SNAP_SHA" || true
+          gh release upload --repo "$REPO" "$MIRROR_TAG" "$MIRROR_ASSET" --clobber
+          gh release edit --repo "$REPO" "$MIRROR_TAG" --notes "$(printf 'upstream_sha: %s\nmirrored_at: %s\nstatus: active' "$SNAP_SHA" "$(date -u +%Y-%m-%dT%H:%M:%SZ)")"
           rm -rf /tmp/mirror-src "$MIRROR_ASSET"
           echo "镜像快照已更新：$SNAP_SHA"
         env:
@@ -145,7 +146,7 @@ jobs:
           set -euo pipefail
           # 从本仓库镜像 Release 取上次同步的源码快照，不再直接拉上游
           mkdir -p /tmp/mirror-dl
-          gh release download "$MIRROR_TAG" --pattern "$MIRROR_ASSET" --dir /tmp/mirror-dl
+          gh release download --repo "$REPO" "$MIRROR_TAG" --pattern "$MIRROR_ASSET" --dir /tmp/mirror-dl
           tar -xzf "/tmp/mirror-dl/$MIRROR_ASSET" -C /tmp
           mv /tmp/mirror-src /tmp/pw
           rm -rf /tmp/mirror-dl
@@ -399,7 +400,7 @@ jobs:
             Automated build from mirrored snapshot of pbs05/ponwrt
             upstream_sha: ${{ needs.check-upstream.outputs.upstream_sha }}
           files: final-release/*
-          fail-on-unmatched-files: false
+          fail_on_unmatched_files: false
 
       - name: Clean release staging directories
         if: always()
