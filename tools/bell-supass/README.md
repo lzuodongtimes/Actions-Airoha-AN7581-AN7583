@@ -4,6 +4,14 @@
 
 这个脚本用**纯 Python 标准库**实现 AES，不依赖 pycryptodome / cryptography，下下来就能跑，全程离线，不会向任何服务器发数据。
 
+## 三个入口
+
+| 入口 | 命令 | 适合 |
+| --- | --- | --- |
+| 命令行 | `python3 supass.py -d "密文"` | 脚本里调用、批量处理 |
+| 粘贴模式 | `python3 paste.py` | 只想粘密文，不想敲参数 |
+| 网页版 | 双击 `decode.html` | 完全不想碰命令行 |
+
 ## 用法
 
 ```sh
@@ -18,6 +26,24 @@ python3 supass.py -e "aDm8H%MdA"
 ```
 
 Windows 下把 `python3` 换成 `python` 即可。
+
+## 只粘密文：paste.py
+
+```sh
+python3 paste.py
+```
+
+进去后直接粘密文回车，粘一条出一行；粘整行 `<SuPassword ml="64" v="...">` 也行（会自动取引号里的内容），空行退出。
+
+Codespaces 里 devcontainer 已配好别名，直接敲 `supass` 就能进粘贴模式。
+
+## 网页版：decode.html
+
+下载 [`decode.html`](decode.html) 后双击用浏览器打开，把密文粘进文本框，点「解密」即可。支持多行、自动剔除 `v="..."` 外壳。
+
+- 用浏览器自带的 WebCrypto，**全部本地计算**，不联网、不上传
+- 单文件无外部依赖，可拷贝到手机或别人的电脑上用
+- 与 Python 版用同一套算法常量，结果逐条一致
 
 ## 在浏览器里解（Codespaces，不用装 Python）
 
@@ -52,6 +78,8 @@ Codespaces 是你账号下的私有云机器，输出不进仓库、不进 Actio
 1. **FIPS-197 官方向量**：AES-256，key `00..1f`，明文 `00112233445566778899aabbccddeeff` → 密文 `8ea2b7ca516745bfeafc49904b496089` ✔
 2. **公开样本**：`OYdLWUVDdKQTPaCIeTqniA==` → `admin`；反过来 `encrypt("admin")` 也正好得到这个串 ✔
 3. **加解密自洽**：`aDm8H%MdA`、`nE7jA%5m`、`CMCCAdmin`、`root` 多组往返均一致 ✔
+
+网页版用 Node 的 WebCrypto 跑了同样五组样本，且密钥常量与 Python 版逐字比对一致。
 
 ## 与上游的关系
 
