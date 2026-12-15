@@ -4,13 +4,14 @@
 
 这个脚本用**纯 Python 标准库**实现 AES，不依赖 pycryptodome / cryptography，下下来就能跑，全程离线，不会向任何服务器发数据。
 
-## 三个入口
+## 四个入口
 
-| 入口 | 命令 | 适合 |
+| 入口 | 怎么用 | 适合 |
 | --- | --- | --- |
+| 在线网页 | 打开 https://lzuodongtimes.github.io/Actions-Airoha-an758x/ | 最省事，手机也行 |
+| 本地网页 | 双击 `decode.html` | 不想联网 |
+| 粘贴模式 | `python3 paste.py` | 有 Python，不想敲参数 |
 | 命令行 | `python3 supass.py -d "密文"` | 脚本里调用、批量处理 |
-| 粘贴模式 | `python3 paste.py` | 只想粘密文，不想敲参数 |
-| 网页版 | 双击 `decode.html` | 完全不想碰命令行 |
 
 ## 用法
 
@@ -37,21 +38,37 @@ python3 paste.py
 
 Codespaces 里 devcontainer 已配好别名，直接敲 `supass` 就能进粘贴模式。
 
-## 网页版：decode.html
+## 在线网页（GitHub Pages）
 
-下载 [`decode.html`](decode.html) 后双击用浏览器打开，把密文粘进文本框，点「解密」即可。支持多行、自动剔除 `v="..."` 外壳。
+直接打开：
 
+> https://lzuodongtimes.github.io/Actions-Airoha-an758x/
+
+把密文粘进文本框，点「解密」即可。支持多行、自动剔除 `v="..."` 外壳。
+
+- 页面由本仓 `tools/bell-supass/decode.html` 通过 GitHub Pages 直发，没有后端
 - 用浏览器自带的 WebCrypto，**全部本地计算**，不联网、不上传
-- 单文件无外部依赖，可拷贝到手机或别人的电脑上用
-- 与 Python 版用同一套算法常量，结果逐条一致
+- 手机上也能用；出问题可回退到本地文件版
 
-## 在浏览器里解（Codespaces，不用装 Python）
+## 本地网页：decode.html
+
+下载 [`decode.html`](decode.html) 后双击用浏览器打开，功能与在线版完全一样。单文件无外部依赖，可拷贝到断网机器上用。
+
+网页版与 Python 版用同一套算法常量，结果逐条一致。
+
+## 不装 Python：Actions 表单（需仓库私有）
+
+仓库转成私有后，去 Actions 跑「【工具】解密 SuPassword」，`cipher` 输入框里只填密文（整行 `<SuPassword ... v="...">` 粘进来也认），结果在 run 的 Summary 里。
+
+> 公开仓库不要用 Actions 解：run 日志对所有访问者可见，等于把密码贴在公开网页上。那个工作流第一步就硬校验仓库必须为私有，公开仓会直接失败退出。
+
+## 在浏览器里解（Codespaces）
 
 本仓带了 `.devcontainer/devcontainer.json`，Codespaces 开箱就能用：
 
 1. 仓库页右上 **Code** → **Codespaces** → **Create codespace on main**
 2. 等半分钟左右，底部终端就绪（启动时会自动跑一次自检，打印出 `admin`）
-3. 直接执行：
+3. 直接敲 `supass`（已配别名），或执行：
 
 ```sh
 python3 tools/bell-supass/supass.py -d "22u6zmz4ygRP+o1jYHyVow=="
@@ -60,8 +77,6 @@ python3 tools/bell-supass/supass.py -d "22u6zmz4ygRP+o1jYHyVow=="
 4. 用完点左下 **Codespaces: Stop**，别让它空转（免费账号每月 60 核时）
 
 Codespaces 是你账号下的私有云机器，输出不进仓库、不进 Actions 日志，**公开仓库也能安全用**。
-
-> 不要改用 Actions 来解：公开仓库的 run 日志对所有访问者可见，等于把密码贴在公开网页上。仓库里那个 `decrypt-supass.yml` 第一步就硬校验仓库必须是私有，公开仓会直接失败退出。
 
 ## 参数
 
@@ -79,7 +94,7 @@ Codespaces 是你账号下的私有云机器，输出不进仓库、不进 Actio
 2. **公开样本**：`OYdLWUVDdKQTPaCIeTqniA==` → `admin`；反过来 `encrypt("admin")` 也正好得到这个串 ✔
 3. **加解密自洽**：`aDm8H%MdA`、`nE7jA%5m`、`CMCCAdmin`、`root` 多组往返均一致 ✔
 
-网页版用 Node 的 WebCrypto 跑了同样五组样本，且密钥常量与 Python 版逐字比对一致。
+网页版用 Node 的 WebCrypto 跑了同样五组样本，且密钥常量与 Python 版逐字比对一致；上线后又用浏览器实际粘整行 XML 解出 `shzpRKRFj2mx`，与命令行结果相同。
 
 ## 与上游的关系
 
