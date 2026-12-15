@@ -1,4 +1,4 @@
-name: Build AN758x U-Boot & Stock2UBI
+name: 【U-Boot/工具】AN758x U-Boot 矩阵编译 + Stock2UBI 二进制
 
 on:
   workflow_dispatch: {}
@@ -204,7 +204,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: an758x-uboot-v${{ github.run_number }}
-          name: AN758x U-Boot Build #${{ github.run_number }}
+          name: AN758x U-Boot #${{ github.run_number }}
           body: |
             Automated build for pbs05/uboot-an758x
             upstream_sha: ${{ needs.check-uboot.outputs.upstream_sha }}
@@ -231,7 +231,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: stock2ubi-v${{ github.run_number }}
-          name: AN758x-Stock2UBI Build #${{ github.run_number }}
+          name: Stock2UBI 工具 #${{ github.run_number }}
           body: |
             Automated build for pbs05/an758x-stock2ubi
             upstream_sha: ${{ needs.check-stock2ubi.outputs.upstream_sha }}
