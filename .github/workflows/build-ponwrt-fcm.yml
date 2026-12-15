@@ -1,0 +1,300 @@
+name: 【FCM 固件】PonWrt-FCM（destan19/ponwrt-fcm · 家长控制/流量统计 · an7581/an7583）
+
+on:
+  workflow_dispatch: {}
+  schedule:
+    - cron: '30 */6 * * *'
+
+concurrency:
+  group: ponwrt-fcm-all
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  REPO: ${{ github.repository }}
+  UPSTREAM_URL: https://github.com/destan19/ponwrt-fcm.git
+  MIRROR_TAG: mirror-ponwrt-fcm
+  MIRROR_ASSET: ponwrt-fcm-src.tar.gz
+
+jobs:
+  check-upstream:
+    runs-on: ubuntu-24.04
+    outputs:
+      state: ${{ steps.check.outputs.state }}
+      should_build: ${{ steps.check.outputs.should_build }}
+      configs: ${{ steps.check.outputs.configs }}
+      upstream_sha: ${{ steps.check.outputs.upstream_sha }}
+      source_mode: ${{ steps.check.outputs.source_mode }}
+    steps:
+      - name: Probe upstream; fall back to last mirror snapshot
+        id: check
+        run: |
+          set -euo pipefail
+          # 探测上游（带重试与合法性校验）：可达就跟随上游；不可达（删库/网络中断）回退到最后一份镜像快照。
+          fetch_head() {
+            local u="$1" v=""
+            for _ in 1 2 3; do
+              v=$(git ls-remote "$u" HEAD 2>/dev/null | awk '{print $1}' || true)
+              if [ ${#v} -eq 40 ] && [ -z "$(printf %s "$v" | tr -d '0-9a-f')" ]; then
+                printf %s "$v"; return 0
+              fi
+              sleep 5
+            done
+            return 1
+          }
+
+          SOURCE_MODE=upstream
+          if SRC_SHA=$(fetch_head "$UPSTREAM_URL"); then
+            echo "Latest destan19/ponwrt-fcm HEAD: $SRC_SHA"
+          else
+            echo "::warning::destan19/ponwrt-fcm 不可达（含删库/网络中断），改用最后镜像快照"
+            SOURCE_MODE=mirror
+            SRC_SHA=$(gh release view --repo "$REPO" "$MIRROR_TAG" --json body --jq .body 2>/dev/null \
+              | grep -oE 'upstream_sha:[[:space:]]*[0-9a-f]{40}' | head -n1 | awk '{print $2}' || true)
+            if [ ${#SRC_SHA} -ne 40 ]; then
+              echo "上游不可达且没有可用镜像快照，冻结本轮，保留最后固件版本。"
+              echo "state=frozen" >> "$GITHUB_OUTPUT"
+              echo "should_build=false" >> "$GITHUB_OUTPUT"
+              echo "source_mode=none" >> "$GITHUB_OUTPUT"
+              echo "upstream_sha=" >> "$GITHUB_OUTPUT"
+              echo "configs=[]" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "Last mirrored SHA (fallback): $SRC_SHA"
+          fi
+
+          echo "state=active" >> "$GITHUB_OUTPUT"
+          echo "source_mode=$SOURCE_MODE" >> "$GITHUB_OUTPUT"
+          echo "upstream_sha=$SRC_SHA" >> "$GITHUB_OUTPUT"
+
+          # 与「最后一次固件实际编译时用的源码 SHA」比，而不是与镜像 SHA 比：
+          # 镜像回退版本只要还没编过固件就补编一次；已经编过则保持现状不重复编译。
+          LAST_BUILT=$(gh api --paginate "repos/$REPO/releases?per_page=100" \
+            --jq '.[] | select(.tag_name | startswith("ponwrt-fcm-v")) | .body' 2>/dev/null \
+            | grep -oE 'upstream_sha:[[:space:]]*[0-9a-f]{40}' | head -n1 | awk '{print $2}' || true)
+          echo "Last firmware built from: ${LAST_BUILT:-none}"
+
+          if [ "${{ github.event_name }}" != "schedule" ] || [ -z "$LAST_BUILT" ] || [ "$SRC_SHA" != "$LAST_BUILT" ]; then
+            SHOULD_BUILD="true"
+          else
+            SHOULD_BUILD="false"
+          fi
+          echo "should_build=$SHOULD_BUILD" >> "$GITHUB_OUTPUT"
+
+          if [ "$SHOULD_BUILD" = "true" ]; then
+            rm -rf /tmp/check-ponwrt
+            if [ "$SOURCE_MODE" = "upstream" ]; then
+              git clone --depth=1 "$UPSTREAM_URL" /tmp/check-ponwrt
+            else
+              # 镜像模式没法 clone 上游：从镜像 release 取同一份源码快照来探测配置
+              mkdir -p /tmp/check-dl
+              gh release download --repo "$REPO" "$MIRROR_TAG" --pattern "$MIRROR_ASSET" --dir /tmp/check-dl
+              tar -xzf "/tmp/check-dl/$MIRROR_ASSET" -C /tmp
+              mv /tmp/mirror-src /tmp/check-ponwrt
+              rm -rf /tmp/check-dl
+            fi
+            # 源码自带 configs/an7581.config 与 configs/an7583.config（含 CONFIG_TARGET_airoha=y）
+            ALLOWED="an7581 an7583"
+            KEEP=""
+            for c in $ALLOWED; do
+              f="/tmp/check-ponwrt/configs/$c.config"
+              if [ -f "$f" ] && grep -q "^CONFIG_TARGET_air" "$f"; then
+                KEEP="$KEEP $c"
+              fi
+            done
+            CONFIG_LIST=$(echo $KEEP | tr ' ' '\n' | jq -R -s -c 'split("\n") | map(select(length > 0))')
+            rm -rf /tmp/check-ponwrt
+            echo "Detected configs: $CONFIG_LIST"
+            echo "configs=$CONFIG_LIST" >> "$GITHUB_OUTPUT"
+          else
+            echo "该源码版本已编过固件，跳过本轮编译。"
+            echo "configs=[]" >> "$GITHUB_OUTPUT"
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  sync-mirror:
+    needs: check-upstream
+    if: ${{ needs.check-upstream.outputs.state == 'active' && needs.check-upstream.outputs.should_build == 'true' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Clone upstream and publish mirror snapshot
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_MODE: ${{ needs.check-upstream.outputs.source_mode }}
+        run: |
+          set -euo pipefail
+          if [ "$SOURCE_MODE" = "mirror" ]; then
+            echo "上游不可达：沿用已有镜像快照补编一次，不重新 clone（上游已不在，无法刷新镜像）。"
+            exit 0
+          fi
+          rm -rf /tmp/mirror-src
+          git clone --depth=1 "$UPSTREAM_URL" /tmp/mirror-src
+          SNAP_SHA=$(git -C /tmp/mirror-src rev-parse HEAD)
+          # 保留 .git 浅克隆：version.mk 依赖 git describe 生成版本号
+          tar -czf "$MIRROR_ASSET" -C /tmp mirror-src
+          gh release create --repo "$REPO" "$MIRROR_TAG" --title "源码镜像快照 destan19/ponwrt-fcm" --notes "upstream_sha: $SNAP_SHA" || true
+          gh release upload --repo "$REPO" "$MIRROR_TAG" "$MIRROR_ASSET" --clobber
+          gh release edit --repo "$REPO" "$MIRROR_TAG" --notes "$(printf 'upstream_sha: %s\nmirrored_at: %s\nstatus: active' "$SNAP_SHA" "$(date -u +%Y-%m-%dT%H:%M:%SZ)")"
+          rm -rf /tmp/mirror-src "$MIRROR_ASSET"
+          echo "镜像快照已更新：$SNAP_SHA"
+
+  build:
+    needs: [check-upstream, sync-mirror]
+    if: ${{ needs.check-upstream.outputs.state == 'active' && needs.check-upstream.outputs.should_build == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        config_name: ${{ fromJson(needs.check-upstream.outputs.configs) }}
+    steps:
+      - name: Checkout config repo
+        uses: actions/checkout@v4
+
+      - name: Free up disk space before build
+        run: |
+          # 只删 runner 预装的、编译用不到的组件，不动编译工具链
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL \
+            /usr/local/share/boost /opt/pipx /usr/share/swift /usr/share/miniconda \
+            /root/.cache /tmp/* /var/tmp/* || true
+          sudo apt-get clean && sudo rm -rf /var/lib/apt/lists/*
+          docker system prune -af --volumes || true
+          df -h / /mnt 2>/dev/null || df -h
+
+          FREE_GB=$(df --output=avail -BG / | tail -1 | tr -dc '0-9')
+          echo "Free on /: ${FREE_GB}G"
+          if [ "${FREE_GB:-0}" -lt 20 ]; then
+            echo "::warning::磁盘可用空间不足 20G，再清一轮"
+            sudo rm -rf /usr/local/go /usr/local/.ghcup /opt/microsoft /usr/local/share/powershell || true
+            sudo rm -rf /tmp/* /var/tmp/* || true
+            sudo apt-get clean
+            df -h /
+          fi
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          # 依赖列表与 ponwrt-fcm 官方 release.yml 对齐（含 fanchmwrt feed 所需构建工具）
+          sudo apt-get install -y --no-install-recommends \
+            asciidoc autoconf automake autopoint binutils bison build-essential \
+            bzip2 ccache clang cmake cpio curl device-tree-compiler flex gawk \
+            gettext git g++-multilib gcc-multilib gperf help2man intltool \
+            libelf-dev libglib2.0-dev libgmp3-dev libltdl-dev libmpc-dev \
+            libmpfr-dev libncurses-dev libpython3-dev libreadline-dev libssl-dev \
+            libtool libyaml-dev lld llvm ninja-build p7zip-full patch pkgconf \
+            python3 python3-docutils python3-pip python3-ply python3-pyelftools \
+            qemu-utils re2c rsync scons squashfs-tools subversion swig texinfo \
+            uglifyjs unzip wget xmlto xxd zlib1g-dev zstd jq file
+          sudo apt-get clean && sudo rm -rf /var/lib/apt/lists/*
+
+      - name: Download mirror snapshot
+        run: |
+          set -euo pipefail
+          # 从本仓库镜像 Release 取上次同步的源码快照，不再直接拉上游
+          mkdir -p /tmp/mirror-dl
+          gh release download --repo "$REPO" "$MIRROR_TAG" --pattern "$MIRROR_ASSET" --dir /tmp/mirror-dl
+          tar -xzf "/tmp/mirror-dl/$MIRROR_ASSET" -C /tmp
+          mv /tmp/mirror-src /tmp/pw
+          rm -rf /tmp/mirror-dl
+          # 保留 .git：version.mk 依赖 git describe 生成版本号
+          git -C /tmp/pw describe --tags --always || true
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Update and install feeds
+        run: |
+          cd /tmp/pw
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Apply ${{ matrix.config_name }}.config with release.config
+        run: |
+          cd /tmp/pw
+          # 忠实 ponwrt-fcm 官方编译方式：configs/<target>.config 叠加 configs/release.config
+          # release.config 含 nft-offload/tproxy/wireguard/cake/bbr/upnp 等关键包，必须叠加。
+          # 不做主题替换、不删 LuCI 菜单，保留 fcm 自带的家长控制/流量统计等特性。
+          ./scripts/kconfig.pl + \
+            "configs/${{ matrix.config_name }}.config" \
+            configs/release.config > .config
+          make defconfig
+          echo "选中的设备："
+          grep -E "^CONFIG_TARGET_DEVICE_airoha_${{ matrix.config_name }}_DEVICE_.*=y" .config | sed 's/=y//'
+          grep -E "^CONFIG_LUCI_LANG_zh_Hans=|^CONFIG_PACKAGE_luci-theme-|^CONFIG_PACKAGE_kmod-nft-fullcone=" .config | head -20
+
+      - name: Download sources, compile, collect outputs, and clean all junk
+        run: |
+          cd /tmp/pw
+          make download -j8
+          find dl -size -1024c -exec rm -f {} \; || true
+          make -j$(nproc) || yes "" | make -j1 V=s
+
+          mkdir -p "${{ github.workspace }}/release-files/${{ matrix.config_name }}"
+          find bin/targets -type f \( -name "*.bin" -o -name "*.itb" -o -name "*.fip" -o -name "sha256sums" \) \
+            -exec cp {} "${{ github.workspace }}/release-files/${{ matrix.config_name }}/" \;
+
+          # 只清本次编译产生的中间产物
+          rm -rf build_dir/ staging_dir/ logs/ bin/ dl/ tmp/ .config.old 2>/dev/null || true
+          # 不清 /var/tmp：里面是 systemd 服务私有目录（systemd-private-*），
+          # runner 用户无权删除，rm 返回非 0 会让整个 set -e 编译步骤判失败，
+          # 导致已编好的固件无法进入 release。只删本次源码目录即可。
+          rm -rf /tmp/pw 2>/dev/null || true
+          ls -la "${{ github.workspace }}/release-files/${{ matrix.config_name }}"
+          df -h
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ponwrt-fcm-${{ matrix.config_name }}
+          path: release-files/${{ matrix.config_name }}/*
+          if-no-files-found: warn
+
+  release:
+    needs: [check-upstream, build]
+    if: always() && needs.check-upstream.outputs.state == 'active' && needs.check-upstream.outputs.should_build == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download all firmware artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: all-artifacts
+
+      - name: Collect release files without config prefix
+        run: |
+          mkdir -p final-release
+          for dir in all-artifacts/ponwrt-fcm-*; do
+            [ -d "$dir" ] || continue
+            cfg=$(basename "$dir" | sed 's/^ponwrt-fcm-//')
+            for f in "$dir"/*; do
+              [ -f "$f" ] || continue
+              base=$(basename "$f")
+              if [ "$base" = "sha256sums" ]; then
+                cp "$f" "final-release/${cfg}-sha256sums"
+              else
+                cp "$f" "final-release/$base"
+              fi
+            done
+          done
+          ls -la final-release
+
+      - name: Release all hardware firmware
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ponwrt-fcm-v${{ github.run_number }}
+          name: PonWrt-FCM 固件 #${{ github.run_number }}
+          body: |
+            Automated build from destan19/ponwrt-fcm (upstream or last mirror snapshot)
+            Source repo: https://github.com/destan19/ponwrt-fcm (branch ponwrt26.10)
+            Features: FanchmWrt parental controls / traffic stats / client list, FullCone NAT
+            upstream_sha: ${{ needs.check-upstream.outputs.upstream_sha }}
+            source_mode: ${{ needs.check-upstream.outputs.source_mode }}
+          files: final-release/*
+          fail_on_unmatched_files: false
+
+      - name: Clean release staging directories
+        if: always()
+        run: |
+          rm -rf all-artifacts final-release || true
+          df -h
