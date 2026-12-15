@@ -1,0 +1,62 @@
+name: 【工具】解密 SuPassword
+
+# 仅限私有仓库使用。
+# 公开仓库的运行日志对所有访问者可见，把密文作为输入、明文输出到日志，
+# 等于把光猫 root 密码公开。因此本工作流第一个步骤会硬校验仓库可见性，
+# 非私有仓库直接失败退出，不会执行任何解密。
+
+on:
+  workflow_dispatch:
+    inputs:
+      cipher:
+        description: '要解密的密文（dumpdatamodel.cgi 中 v="..." 引号内的那段）'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: decrypt-supass
+  cancel-in-progress: false
+
+jobs:
+  decrypt:
+    name: 解密并输出明文
+    runs-on: ubuntu-latest
+    steps:
+      - name: 校验仓库可见性（非私有仓库直接拒绝）
+        run: |
+          if [ "${{ github.event.repository.private }}" != "true" ]; then
+            echo "::error::当前仓库是公开仓库。解密结果会出现在公开日志里，等同于公开密码，已拒绝执行。请先把仓库转为私有再运行。"
+            exit 1
+          fi
+          echo "仓库已确认为私有，继续执行。"
+
+      - name: 检出仓库（取解密脚本）
+        uses: actions/checkout@v4
+
+      - name: 解密
+        env:
+          CIPHER: ${{ inputs.cipher }}
+        run: |
+          set -euo pipefail
+          if [ -z "${CIPHER// /}" ]; then
+            echo "::error::输入的密文为空"
+            exit 1
+          fi
+          PLAIN=$(python3 tools/bell-supass/supass.py -d "$CIPHER")
+          if [ -z "$PLAIN" ]; then
+            echo "::error::解密结果为空，检查密文是否为 v=\"...\" 引号内的完整内容（base64，长度应为 16 的倍数对应的 24 字符及以上）"
+            exit 1
+          fi
+          {
+            echo "### 解密结果"
+            echo ""
+            echo '```'
+            printf '%s\n' "$PLAIN"
+            echo '```'
+            echo ""
+            echo "> 本次运行日志与 Summary 仅拥有仓库访问权限的人可见。若仓库转回公开，请先删除本工作流的运行记录。"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "明文：$PLAIN"
