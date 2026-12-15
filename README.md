@@ -77,6 +77,16 @@ python3 tools/bell-supass/supass.py -d "22u6zmz4ygRP+o1jYHyVow=="
 python3 tools/bell-supass/supass.py -f dumpdatamodel.html
 ```
 
+嫌每次敲参数麻烦，直接进粘贴模式，只粘密文：
+
+```sh
+python3 tools/bell-supass/paste.py
+```
+
+粘一条出一行，粘整行 `<SuPassword ... v="...">` 也行；Codespaces 里已经配好别名，敲 `supass` 就能进。
+
+完全不想碰命令，就把 [`tools/bell-supass/decode.html`](tools/bell-supass/decode.html) 下载下来双击打开，粘进去点「解密」——纯浏览器本地计算，不联网、不上传，手机上也能用。
+
 脚本用法与验证记录见 [`tools/bell-supass/`](tools/bell-supass/README.md)。
 
 不想在自己电脑上装 Python，可以在浏览器里解 —— Codespaces 是 GitHub 借你的云端 Linux 机器，输出只有你自己能看：
