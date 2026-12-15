@@ -26,30 +26,57 @@ jobs:
       should_build: ${{ steps.check.outputs.should_build }}
       configs: ${{ steps.check.outputs.configs }}
       upstream_sha: ${{ steps.check.outputs.upstream_sha }}
+      source_mode: ${{ steps.check.outputs.source_mode }}
     steps:
-      - name: Probe upstream and read last mirror snapshot
+      - name: Probe upstream; fall back to last mirror snapshot
         id: check
         run: |
-          set -u
-          # 1) 探测上游是否可达；不可达（含删库、网络中断）一律冻结，沿用最后一次镜像快照，不再出新版本
-          if ! UPSTREAM_SHA=$(git ls-remote "$UPSTREAM_URL" HEAD 2>/dev/null | awk '{print $1}') || [ -z "$UPSTREAM_SHA" ]; then
-            echo "上游不可达，冻结在最后一次镜像快照，本轮跳过编译。"
-            echo "state=frozen" >> "$GITHUB_OUTPUT"
-            echo "should_build=false" >> "$GITHUB_OUTPUT"
-            echo "upstream_sha=" >> "$GITHUB_OUTPUT"
-            echo "configs=[]" >> "$GITHUB_OUTPUT"
-            exit 0
+          set -euo pipefail
+          # 探测上游（带重试与合法性校验）：可达就跟随上游；不可达（删库/网络中断）回退到最后一份镜像快照。
+          fetch_head() {
+            local u="$1" v=""
+            for _ in 1 2 3; do
+              v=$(git ls-remote "$u" HEAD 2>/dev/null | awk '{print $1}' || true)
+              if [ ${#v} -eq 40 ] && [ -z "$(printf %s "$v" | tr -d '0-9a-f')" ]; then
+                printf %s "$v"; return 0
+              fi
+              sleep 5
+            done
+            return 1
+          }
+
+          SOURCE_MODE=upstream
+          if SRC_SHA=$(fetch_head "$UPSTREAM_URL"); then
+            echo "Latest pbs05/ponwrt HEAD: $SRC_SHA"
+          else
+            echo "::warning::pbs05/ponwrt 不可达（含删库/网络中断），改用最后镜像快照"
+            SOURCE_MODE=mirror
+            SRC_SHA=$(gh release view --repo "$REPO" "$MIRROR_TAG" --json body --jq .body 2>/dev/null \
+              | grep -oE 'upstream_sha:[[:space:]]*[0-9a-f]{40}' | head -n1 | awk '{print $2}' || true)
+            if [ ${#SRC_SHA} -ne 40 ]; then
+              echo "上游不可达且没有可用镜像快照，冻结本轮，保留最后固件版本。"
+              echo "state=frozen" >> "$GITHUB_OUTPUT"
+              echo "should_build=false" >> "$GITHUB_OUTPUT"
+              echo "source_mode=none" >> "$GITHUB_OUTPUT"
+              echo "upstream_sha=" >> "$GITHUB_OUTPUT"
+              echo "configs=[]" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "Last mirrored SHA (fallback): $SRC_SHA"
           fi
-          echo "Latest pbs05/ponwrt HEAD: $UPSTREAM_SHA"
+
           echo "state=active" >> "$GITHUB_OUTPUT"
-          echo "upstream_sha=$UPSTREAM_SHA" >> "$GITHUB_OUTPUT"
+          echo "source_mode=$SOURCE_MODE" >> "$GITHUB_OUTPUT"
+          echo "upstream_sha=$SRC_SHA" >> "$GITHUB_OUTPUT"
 
-          # 2) 读本仓库镜像 Release 正文里记录的上次镜像 SHA
-          LAST_SHA=$(gh release view --repo "$REPO" "$MIRROR_TAG" --json body --jq .body 2>/dev/null \
+          # 与「最后一次固件实际编译时用的源码 SHA」比，而不是与镜像 SHA 比：
+          # 镜像回退版本只要还没编过固件就补编一次；已经编过则保持现状不重复编译。
+          LAST_BUILT=$(gh api --paginate "repos/$REPO/releases?per_page=100" \
+            --jq '.[] | select(.tag_name | startswith("ponwrt-all-v")) | .body' 2>/dev/null \
             | grep -oE 'upstream_sha:[[:space:]]*[0-9a-f]{40}' | head -n1 | awk '{print $2}' || true)
-          echo "Last mirrored SHA: ${LAST_SHA:-none}"
+          echo "Last firmware built from: ${LAST_BUILT:-none}"
 
-          if [ "${{ github.event_name }}" != "schedule" ] || [ -z "$LAST_SHA" ] || [ "$UPSTREAM_SHA" != "$LAST_SHA" ]; then
+          if [ "${{ github.event_name }}" != "schedule" ] || [ -z "$LAST_BUILT" ] || [ "$SRC_SHA" != "$LAST_BUILT" ]; then
             SHOULD_BUILD="true"
           else
             SHOULD_BUILD="false"
@@ -57,7 +84,17 @@ jobs:
           echo "should_build=$SHOULD_BUILD" >> "$GITHUB_OUTPUT"
 
           if [ "$SHOULD_BUILD" = "true" ]; then
-            git clone --depth=1 "$UPSTREAM_URL" /tmp/check-ponwrt
+            rm -rf /tmp/check-ponwrt
+            if [ "$SOURCE_MODE" = "upstream" ]; then
+              git clone --depth=1 "$UPSTREAM_URL" /tmp/check-ponwrt
+            else
+              # 镜像模式没法 clone 上游：从镜像 release 取同一份源码快照来探测配置
+              mkdir -p /tmp/check-dl
+              gh release download --repo "$REPO" "$MIRROR_TAG" --pattern "$MIRROR_ASSET" --dir /tmp/check-dl
+              tar -xzf "/tmp/check-dl/$MIRROR_ASSET" -C /tmp
+              mv /tmp/mirror-src /tmp/check-ponwrt
+              rm -rf /tmp/check-dl
+            fi
             # 只编 an7581 / an7583 两个整机配置；
             # release.config 只是几个包的追加片段，没有 CONFIG_TARGET_*，
             # 单独编会退到默认 mediatek/filogic 目标，内核 kconfig 交互提问直接失败
@@ -74,7 +111,7 @@ jobs:
             echo "Detected configs: $CONFIG_LIST"
             echo "configs=$CONFIG_LIST" >> "$GITHUB_OUTPUT"
           else
-            echo "上游无变动，跳过本轮编译。"
+            echo "该源码版本已编过固件，跳过本轮编译。"
             echo "configs=[]" >> "$GITHUB_OUTPUT"
           fi
         env:
@@ -86,8 +123,15 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Clone upstream and publish mirror snapshot
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_MODE: ${{ needs.check-upstream.outputs.source_mode }}
         run: |
           set -euo pipefail
+          if [ "$SOURCE_MODE" = "mirror" ]; then
+            echo "上游不可达：沿用已有镜像快照补编一次，不重新 clone（上游已不在，无法刷新镜像）。"
+            exit 0
+          fi
           rm -rf /tmp/mirror-src
           git clone --depth=1 "$UPSTREAM_URL" /tmp/mirror-src
           SNAP_SHA=$(git -C /tmp/mirror-src rev-parse HEAD)
@@ -98,8 +142,6 @@ jobs:
           gh release edit --repo "$REPO" "$MIRROR_TAG" --notes "$(printf 'upstream_sha: %s\nmirrored_at: %s\nstatus: active' "$SNAP_SHA" "$(date -u +%Y-%m-%dT%H:%M:%SZ)")"
           rm -rf /tmp/mirror-src "$MIRROR_ASSET"
           echo "镜像快照已更新：$SNAP_SHA"
-        env:
-          GH_TOKEN: ${{ github.token }}
 
   build:
     needs: [check-upstream, sync-mirror]
@@ -397,8 +439,9 @@ jobs:
           tag_name: ponwrt-all-v${{ github.run_number }}
           name: PonWrt 主线固件 #${{ github.run_number }}
           body: |
-            Automated build from mirrored snapshot of pbs05/ponwrt
+            Automated build from pbs05/ponwrt source (upstream or last mirror snapshot)
             upstream_sha: ${{ needs.check-upstream.outputs.upstream_sha }}
+            source_mode: ${{ needs.check-upstream.outputs.source_mode }}
           files: final-release/*
           fail_on_unmatched_files: false
 
