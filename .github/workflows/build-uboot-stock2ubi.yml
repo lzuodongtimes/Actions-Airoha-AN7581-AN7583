@@ -14,6 +14,7 @@ permissions:
   contents: write
 
 env:
+  REPO: ${{ github.repository }}
   UBOOT_UPSTREAM: https://github.com/pbs05/uboot-an758x.git
   STOCK2UBI_UPSTREAM: https://github.com/pbs05/an758x-stock2ubi.git
   UBOOT_MIRROR_TAG: mirror-uboot-an758x
@@ -45,7 +46,7 @@ jobs:
           echo "state=active" >> "$GITHUB_OUTPUT"
           echo "upstream_sha=$UPSTREAM_SHA" >> "$GITHUB_OUTPUT"
 
-          LAST_SHA=$(gh release view "$UBOOT_MIRROR_TAG" --json body --jq .body 2>/dev/null \
+          LAST_SHA=$(gh release view --repo "$REPO" "$UBOOT_MIRROR_TAG" --json body --jq .body 2>/dev/null \
             | grep -oE 'upstream_sha:[[:space:]]*[0-9a-f]{40}' | head -n1 | awk '{print $2}' || true)
           echo "Last mirrored SHA: ${LAST_SHA:-none}"
 
@@ -83,7 +84,7 @@ jobs:
           echo "state=active" >> "$GITHUB_OUTPUT"
           echo "upstream_sha=$UPSTREAM_SHA" >> "$GITHUB_OUTPUT"
 
-          LAST_SHA=$(gh release view "$S2U_MIRROR_TAG" --json body --jq .body 2>/dev/null \
+          LAST_SHA=$(gh release view --repo "$REPO" "$S2U_MIRROR_TAG" --json body --jq .body 2>/dev/null \
             | grep -oE 'upstream_sha:[[:space:]]*[0-9a-f]{40}' | head -n1 | awk '{print $2}' || true)
           echo "Last mirrored SHA: ${LAST_SHA:-none}"
 
@@ -111,9 +112,9 @@ jobs:
           git clone --depth=1 "$UBOOT_UPSTREAM" /tmp/mirror-src
           SNAP_SHA=$(git -C /tmp/mirror-src rev-parse HEAD)
           tar -czf "$UBOOT_MIRROR_ASSET" -C /tmp mirror-src
-          gh release create "$UBOOT_MIRROR_TAG" --title "源码镜像快照 pbs05/uboot-an758x" --notes "upstream_sha: $SNAP_SHA" || true
-          gh release upload "$UBOOT_MIRROR_TAG" "$UBOOT_MIRROR_ASSET" --clobber
-          gh release edit "$UBOOT_MIRROR_TAG" --notes "$(printf 'upstream_sha: %s\nmirrored_at: %s\nstatus: active' "$SNAP_SHA" "$(date -u +%Y-%m-%dT%H:%M:%SZ)")"
+          gh release create --repo "$REPO" "$UBOOT_MIRROR_TAG" --title "源码镜像快照 pbs05/uboot-an758x" --notes "upstream_sha: $SNAP_SHA" || true
+          gh release upload --repo "$REPO" "$UBOOT_MIRROR_TAG" "$UBOOT_MIRROR_ASSET" --clobber
+          gh release edit --repo "$REPO" "$UBOOT_MIRROR_TAG" --notes "$(printf 'upstream_sha: %s\nmirrored_at: %s\nstatus: active' "$SNAP_SHA" "$(date -u +%Y-%m-%dT%H:%M:%SZ)")"
           rm -rf /tmp/mirror-src "$UBOOT_MIRROR_ASSET"
           echo "U-Boot 镜像快照已更新：$SNAP_SHA"
         env:
@@ -131,9 +132,9 @@ jobs:
           git clone --depth=1 "$STOCK2UBI_UPSTREAM" /tmp/mirror-src
           SNAP_SHA=$(git -C /tmp/mirror-src rev-parse HEAD)
           tar -czf "$S2U_MIRROR_ASSET" -C /tmp mirror-src
-          gh release create "$S2U_MIRROR_TAG" --title "源码镜像快照 pbs05/an758x-stock2ubi" --notes "upstream_sha: $SNAP_SHA" || true
-          gh release upload "$S2U_MIRROR_TAG" "$S2U_MIRROR_ASSET" --clobber
-          gh release edit "$S2U_MIRROR_TAG" --notes "$(printf 'upstream_sha: %s\nmirrored_at: %s\nstatus: active' "$SNAP_SHA" "$(date -u +%Y-%m-%dT%H:%M:%SZ)")"
+          gh release create --repo "$REPO" "$S2U_MIRROR_TAG" --title "源码镜像快照 pbs05/an758x-stock2ubi" --notes "upstream_sha: $SNAP_SHA" || true
+          gh release upload --repo "$REPO" "$S2U_MIRROR_TAG" "$S2U_MIRROR_ASSET" --clobber
+          gh release edit --repo "$REPO" "$S2U_MIRROR_TAG" --notes "$(printf 'upstream_sha: %s\nmirrored_at: %s\nstatus: active' "$SNAP_SHA" "$(date -u +%Y-%m-%dT%H:%M:%SZ)")"
           rm -rf /tmp/mirror-src "$S2U_MIRROR_ASSET"
           echo "Stock2UBI 镜像快照已更新：$SNAP_SHA"
         env:
@@ -190,7 +191,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/mirror-dl"
-          gh release download "$UBOOT_MIRROR_TAG" --pattern "$UBOOT_MIRROR_ASSET" --dir "$RUNNER_TEMP/mirror-dl"
+          gh release download --repo "$REPO" "$UBOOT_MIRROR_TAG" --pattern "$UBOOT_MIRROR_ASSET" --dir "$RUNNER_TEMP/mirror-dl"
           tar -xzf "$RUNNER_TEMP/mirror-dl/$UBOOT_MIRROR_ASSET" -C "$RUNNER_TEMP"
           mv "$RUNNER_TEMP/mirror-src" "$RUNNER_TEMP/ub"
           rm -rf "$RUNNER_TEMP/mirror-dl"
@@ -225,7 +226,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p /tmp/mirror-dl
-          gh release download "$S2U_MIRROR_TAG" --pattern "$S2U_MIRROR_ASSET" --dir /tmp/mirror-dl
+          gh release download --repo "$REPO" "$S2U_MIRROR_TAG" --pattern "$S2U_MIRROR_ASSET" --dir /tmp/mirror-dl
           tar -xzf "/tmp/mirror-dl/$S2U_MIRROR_ASSET" -C /tmp
           mv /tmp/mirror-src /tmp/s2u
           rm -rf /tmp/mirror-dl
@@ -282,7 +283,7 @@ jobs:
             Automated build from mirrored snapshot of pbs05/uboot-an758x
             upstream_sha: ${{ needs.check-uboot.outputs.upstream_sha }}
           files: final-release/*
-          fail-on-unmatched-files: false
+          fail_on_unmatched_files: false
 
       - name: Clean up
         if: always()
@@ -309,7 +310,7 @@ jobs:
             Automated build from mirrored snapshot of pbs05/an758x-stock2ubi
             upstream_sha: ${{ needs.check-stock2ubi.outputs.upstream_sha }}
           files: release/an758x-stock2ubi
-          fail-on-unmatched-files: false
+          fail_on_unmatched_files: false
 
       - name: Clean up
         if: always()
