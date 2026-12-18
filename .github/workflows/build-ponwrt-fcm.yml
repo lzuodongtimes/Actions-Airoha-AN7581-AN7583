@@ -15,7 +15,7 @@ permissions:
 env:
   REPO: ${{ github.repository }}
   UPSTREAM_URL: https://github.com/destan19/ponwrt-fcm.git
-  FW_TAG_PREFIX: ponwrt-fcm-v
+  FW_TAG_PREFIX: ponwrt-fcm-
   SRC_ASSET: ponwrt-fcm-src.tar.gz
 
 jobs:
@@ -26,6 +26,8 @@ jobs:
       should_build: ${{ steps.check.outputs.should_build }}
       configs: ${{ steps.check.outputs.configs }}
       upstream_sha: ${{ steps.check.outputs.upstream_sha }}
+      upstream_short_sha: ${{ steps.check.outputs.upstream_short_sha }}
+      build_date: ${{ steps.check.outputs.build_date }}
       source_mode: ${{ steps.check.outputs.source_mode }}
     steps:
       - name: Probe upstream; fall back to last firmware release source
@@ -52,7 +54,7 @@ jobs:
             echo "::warning::destan19/ponwrt-fcm 不可达（含删库/网络中断），改用最后固件 release 里的源码"
             SOURCE_MODE=mirror
             SRC_SHA=$(gh api --paginate "repos/$REPO/releases?per_page=100" \
-              --jq '.[] | select(.tag_name | startswith("ponwrt-fcm-v")) | .body' 2>/dev/null \
+              --jq '.[] | select(.tag_name | startswith("ponwrt-fcm")) | .body' 2>/dev/null \
               | grep -oE 'upstream_sha:[[:space:]]*[0-9a-f]{40}' | head -n1 | awk '{print $2}' || true)
             if [ ${#SRC_SHA} -ne 40 ]; then
               echo "上游不可达且最后固件 release 里没有可用源码，冻结本轮，保留最后固件版本。"
@@ -60,6 +62,8 @@ jobs:
               echo "should_build=false" >> "$GITHUB_OUTPUT"
               echo "source_mode=none" >> "$GITHUB_OUTPUT"
               echo "upstream_sha=" >> "$GITHUB_OUTPUT"
+              echo "upstream_short_sha=" >> "$GITHUB_OUTPUT"
+              echo "build_date=" >> "$GITHUB_OUTPUT"
               echo "configs=[]" >> "$GITHUB_OUTPUT"
               exit 0
             fi
@@ -69,11 +73,13 @@ jobs:
           echo "state=active" >> "$GITHUB_OUTPUT"
           echo "source_mode=$SOURCE_MODE" >> "$GITHUB_OUTPUT"
           echo "upstream_sha=$SRC_SHA" >> "$GITHUB_OUTPUT"
+          echo "upstream_short_sha=${SRC_SHA:0:8}" >> "$GITHUB_OUTPUT"
+          echo "build_date=$(date -u +%Y.%m.%d)" >> "$GITHUB_OUTPUT"
 
           # 与「最后一次固件实际编译时用的源码 SHA」比，而不是与镜像 SHA 比：
           # 镜像回退版本只要还没编过固件就补编一次；已经编过则保持现状不重复编译。
           LAST_BUILT=$(gh api --paginate "repos/$REPO/releases?per_page=100" \
-            --jq '.[] | select(.tag_name | startswith("ponwrt-fcm-v")) | .body' 2>/dev/null \
+            --jq '.[] | select(.tag_name | startswith("ponwrt-fcm")) | .body' 2>/dev/null \
             | grep -oE 'upstream_sha:[[:space:]]*[0-9a-f]{40}' | head -n1 | awk '{print $2}' || true)
           echo "Last firmware built from: ${LAST_BUILT:-none}"
 
@@ -91,7 +97,7 @@ jobs:
             else
               # 上游不可达：从最后固件 release 的源码 asset 取快照来探测配置
               mkdir -p /tmp/check-dl
-              LAST_TAG=$(gh api "repos/$REPO/releases?per_page=100" --jq '[.[] | select(.tag_name | startswith("ponwrt-fcm-v")) | .tag_name] | .[0]')
+              LAST_TAG=$(gh api "repos/$REPO/releases?per_page=100" --jq '[.[] | select(.tag_name | startswith("ponwrt-fcm")) | .tag_name] | .[0]')
               gh release download "$LAST_TAG" --repo "$REPO" --pattern "$SRC_ASSET" --dir /tmp/check-dl
               tar -xzf "/tmp/check-dl/$SRC_ASSET" -C /tmp
               mv /tmp/mirror-src /tmp/check-ponwrt
@@ -136,7 +142,7 @@ jobs:
             tar -czf "$SRC_ASSET" -C /tmp mirror-src
             echo "upstream snapshot: $SNAP_SHA"
           else
-            LAST_TAG=$(gh api "repos/$REPO/releases?per_page=100" --jq '[.[] | select(.tag_name | startswith("ponwrt-fcm-v")) | .tag_name] | .[0]')
+            LAST_TAG=$(gh api "repos/$REPO/releases?per_page=100" --jq '[.[] | select(.tag_name | startswith("ponwrt-fcm")) | .tag_name] | .[0]')
             echo "upstream unavailable; reuse source from $LAST_TAG"
             gh release download "$LAST_TAG" --repo "$REPO" --pattern "$SRC_ASSET" --dir . --clobber
           fi
@@ -311,8 +317,8 @@ jobs:
       - name: Release all hardware firmware
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ponwrt-fcm-v${{ github.run_number }}
-          name: PonWrt-FCM 固件 #${{ github.run_number }}
+          tag_name: ${{ env.FW_TAG_PREFIX }}${{ needs.check-upstream.outputs.build_date }}-${{ needs.check-upstream.outputs.upstream_short_sha }}
+          name: PonWrt-FCM 固件 ${{ needs.check-upstream.outputs.build_date }} (${{ needs.check-upstream.outputs.upstream_short_sha }})
           body: |
             Automated build from destan19/ponwrt-fcm (upstream or last firmware release snapshot)
             Source repo: https://github.com/destan19/ponwrt-fcm (branch ponwrt26.10)
