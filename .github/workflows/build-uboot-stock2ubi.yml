@@ -18,9 +18,9 @@ env:
   UBOOT_UPSTREAM: https://github.com/pbs05/uboot-an758x.git
   STOCK2UBI_UPSTREAM: https://github.com/pbs05/an758x-stock2ubi.git
   UBOOT_SRC_ASSET: uboot-an758x-src.tar.gz
-  UBOOT_FW_PREFIX: an758x-uboot-v
+  UBOOT_FW_PREFIX: an758x-uboot-
   S2U_SRC_ASSET: stock2ubi-src.tar.gz
-  S2U_FW_PREFIX: stock2ubi-v
+  S2U_FW_PREFIX: stock2ubi-
 
 jobs:
   check-uboot:
@@ -29,6 +29,8 @@ jobs:
       state: ${{ steps.check.outputs.state }}
       should_build: ${{ steps.check.outputs.should_build }}
       upstream_sha: ${{ steps.check.outputs.upstream_sha }}
+      upstream_short_sha: ${{ steps.check.outputs.upstream_short_sha }}
+      build_date: ${{ steps.check.outputs.build_date }}
       source_mode: ${{ steps.check.outputs.source_mode }}
     steps:
       - name: Check pbs05/uboot-an758x; fall back to last firmware release source
@@ -54,7 +56,7 @@ jobs:
             echo "::warning::uboot-an758x 上游不可达（含删库/网络中断），改用最后固件 release 里的源码"
             SOURCE_MODE=mirror
             SRC_SHA=$(gh api --paginate "repos/$REPO/releases?per_page=100" \
-              --jq '.[] | select(.tag_name | startswith("an758x-uboot-v")) | .body' 2>/dev/null \
+              --jq '.[] | select(.tag_name | startswith("an758x-uboot")) | .body' 2>/dev/null \
               | grep -oE 'upstream_sha:[[:space:]]*[0-9a-f]{40}' | head -n1 | awk '{print $2}' || true)
             if [ ${#SRC_SHA} -ne 40 ]; then
               echo "上游不可达且最后固件 release 里没有可用源码，冻结本轮，保留最后固件版本。"
@@ -62,6 +64,8 @@ jobs:
               echo "should_build=false" >> "$GITHUB_OUTPUT"
               echo "source_mode=none" >> "$GITHUB_OUTPUT"
               echo "upstream_sha=" >> "$GITHUB_OUTPUT"
+              echo "upstream_short_sha=" >> "$GITHUB_OUTPUT"
+              echo "build_date=" >> "$GITHUB_OUTPUT"
               exit 0
             fi
             echo "Last firmware release SHA (fallback): $SRC_SHA"
@@ -69,9 +73,11 @@ jobs:
           echo "state=active" >> "$GITHUB_OUTPUT"
           echo "source_mode=$SOURCE_MODE" >> "$GITHUB_OUTPUT"
           echo "upstream_sha=$SRC_SHA" >> "$GITHUB_OUTPUT"
+          echo "upstream_short_sha=${SRC_SHA:0:8}" >> "$GITHUB_OUTPUT"
+          echo "build_date=$(date -u +%Y.%m.%d)" >> "$GITHUB_OUTPUT"
 
           LAST_BUILT=$(gh api --paginate "repos/$REPO/releases?per_page=100" \
-            --jq '.[] | select(.tag_name | startswith("an758x-uboot-v")) | .body' 2>/dev/null \
+            --jq '.[] | select(.tag_name | startswith("an758x-uboot")) | .body' 2>/dev/null \
             | grep -oE 'upstream_sha:[[:space:]]*[0-9a-f]{40}' | head -n1 | awk '{print $2}' || true)
           echo "Last firmware built from: ${LAST_BUILT:-none}"
           if [ "${{ github.event_name }}" != "schedule" ] || [ -z "$LAST_BUILT" ] || [ "$SRC_SHA" != "$LAST_BUILT" ]; then
@@ -92,6 +98,8 @@ jobs:
       state: ${{ steps.check.outputs.state }}
       should_build: ${{ steps.check.outputs.should_build }}
       upstream_sha: ${{ steps.check.outputs.upstream_sha }}
+      upstream_short_sha: ${{ steps.check.outputs.upstream_short_sha }}
+      build_date: ${{ steps.check.outputs.build_date }}
       source_mode: ${{ steps.check.outputs.source_mode }}
     steps:
       - name: Check pbs05/an758x-stock2ubi; fall back to last firmware release source
@@ -117,7 +125,7 @@ jobs:
             echo "::warning::an758x-stock2ubi 上游不可达（含删库/网络中断），改用最后固件 release 里的源码"
             SOURCE_MODE=mirror
             SRC_SHA=$(gh api --paginate "repos/$REPO/releases?per_page=100" \
-              --jq '.[] | select(.tag_name | startswith("stock2ubi-v")) | .body' 2>/dev/null \
+              --jq '.[] | select(.tag_name | startswith("stock2ubi")) | .body' 2>/dev/null \
               | grep -oE 'upstream_sha:[[:space:]]*[0-9a-f]{40}' | head -n1 | awk '{print $2}' || true)
             if [ ${#SRC_SHA} -ne 40 ]; then
               echo "上游不可达且最后固件 release 里没有可用源码，冻结本轮，保留最后固件版本。"
@@ -125,6 +133,8 @@ jobs:
               echo "should_build=false" >> "$GITHUB_OUTPUT"
               echo "source_mode=none" >> "$GITHUB_OUTPUT"
               echo "upstream_sha=" >> "$GITHUB_OUTPUT"
+              echo "upstream_short_sha=" >> "$GITHUB_OUTPUT"
+              echo "build_date=" >> "$GITHUB_OUTPUT"
               exit 0
             fi
             echo "Last firmware release SHA (fallback): $SRC_SHA"
@@ -132,9 +142,11 @@ jobs:
           echo "state=active" >> "$GITHUB_OUTPUT"
           echo "source_mode=$SOURCE_MODE" >> "$GITHUB_OUTPUT"
           echo "upstream_sha=$SRC_SHA" >> "$GITHUB_OUTPUT"
+          echo "upstream_short_sha=${SRC_SHA:0:8}" >> "$GITHUB_OUTPUT"
+          echo "build_date=$(date -u +%Y.%m.%d)" >> "$GITHUB_OUTPUT"
 
           LAST_BUILT=$(gh api --paginate "repos/$REPO/releases?per_page=100" \
-            --jq '.[] | select(.tag_name | startswith("stock2ubi-v")) | .body' 2>/dev/null \
+            --jq '.[] | select(.tag_name | startswith("stock2ubi")) | .body' 2>/dev/null \
             | grep -oE 'upstream_sha:[[:space:]]*[0-9a-f]{40}' | head -n1 | awk '{print $2}' || true)
           echo "Last firmware built from: ${LAST_BUILT:-none}"
           if [ "${{ github.event_name }}" != "schedule" ] || [ -z "$LAST_BUILT" ] || [ "$SRC_SHA" != "$LAST_BUILT" ]; then
@@ -167,7 +179,7 @@ jobs:
             tar -czf "$UBOOT_SRC_ASSET" -C /tmp mirror-src
             echo "upstream snapshot: $SNAP_SHA"
           else
-            LAST_TAG=$(gh api "repos/$REPO/releases?per_page=100" --jq '[.[] | select(.tag_name | startswith("an758x-uboot-v")) | .tag_name] | .[0]')
+            LAST_TAG=$(gh api "repos/$REPO/releases?per_page=100" --jq '[.[] | select(.tag_name | startswith("an758x-uboot")) | .tag_name] | .[0]')
             echo "upstream unavailable; reuse source from $LAST_TAG"
             gh release download "$LAST_TAG" --repo "$REPO" --pattern "$UBOOT_SRC_ASSET" --dir . --clobber
           fi
@@ -198,7 +210,7 @@ jobs:
             tar -czf "$S2U_SRC_ASSET" -C /tmp mirror-src
             echo "upstream snapshot: $SNAP_SHA"
           else
-            LAST_TAG=$(gh api "repos/$REPO/releases?per_page=100" --jq '[.[] | select(.tag_name | startswith("stock2ubi-v")) | .tag_name] | .[0]')
+            LAST_TAG=$(gh api "repos/$REPO/releases?per_page=100" --jq '[.[] | select(.tag_name | startswith("stock2ubi")) | .tag_name] | .[0]')
             echo "upstream unavailable; reuse source from $LAST_TAG"
             gh release download "$LAST_TAG" --repo "$REPO" --pattern "$S2U_SRC_ASSET" --dir . --clobber
           fi
@@ -355,8 +367,8 @@ jobs:
       - name: Create release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: an758x-uboot-v${{ github.run_number }}
-          name: AN758x U-Boot #${{ github.run_number }}
+          tag_name: ${{ env.UBOOT_FW_PREFIX }}${{ needs.check-uboot.outputs.build_date }}-${{ needs.check-uboot.outputs.upstream_short_sha }}
+          name: AN758x U-Boot ${{ needs.check-uboot.outputs.build_date }} (${{ needs.check-uboot.outputs.upstream_short_sha }})
           body: |
             Automated build from pbs05/uboot-an758x source (upstream or last firmware release snapshot)
             upstream_sha: ${{ needs.check-uboot.outputs.upstream_sha }}
@@ -388,8 +400,8 @@ jobs:
       - name: Create release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: stock2ubi-v${{ github.run_number }}
-          name: Stock2UBI 工具 #${{ github.run_number }}
+          tag_name: ${{ env.S2U_FW_PREFIX }}${{ needs.check-stock2ubi.outputs.build_date }}-${{ needs.check-stock2ubi.outputs.upstream_short_sha }}
+          name: Stock2UBI 工具 ${{ needs.check-stock2ubi.outputs.build_date }} (${{ needs.check-stock2ubi.outputs.upstream_short_sha }})
           body: |
             Automated build from pbs05/an758x-stock2ubi source (upstream or last firmware release snapshot)
             upstream_sha: ${{ needs.check-stock2ubi.outputs.upstream_sha }}
