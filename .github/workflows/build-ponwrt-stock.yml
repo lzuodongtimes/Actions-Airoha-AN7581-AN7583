@@ -327,7 +327,7 @@ jobs:
 
           mkdir -p "${{ github.workspace }}/release-files/${{ matrix.config_name }}"
           find bin/targets -type f \( -name "*.bin" -o -name "*.itb" -o -name "*.fip" -o -name "sha256sums" \) \
-            -exec cp {} "${{ github.workspace }}/release-files/${{ matrix.config_name }}/" \
+            -exec cp {} "${{ github.workspace }}/release-files/${{ matrix.config_name }}/" \;
 
           # 只清本次编译产生的中间产物
           rm -rf build_dir/ staging_dir/ logs/ bin/ dl/ tmp/ .config.old 2>/dev/null || true
